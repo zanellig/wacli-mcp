@@ -69,8 +69,18 @@ dev = [
 line-length = 120
 
 [tool.ruff.lint]
-extend-select = ["I", "B", "UP", "SIM", "RUF", "BLE"]
+extend-select = ["I", "B", "UP", "SIM", "RUF", "BLE", "TID251"]
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.environ".msg = "Read configuration through `wacli_mcp.settings.Settings`."
+"os.getenv".msg = "Read configuration through `wacli_mcp.settings.Settings`."
+
+[tool.ruff.lint.per-file-ignores]
+# settings.py owns environment variables. Test fakes run as subprocesses configured by environment variables.
+"src/wacli_mcp/settings.py" = ["TID251"]
+"tests/**" = ["TID251"]
+# Baseline of existing TID251 violations. It only shrinks.
+"src/wacli_mcp/transcription.py" = ["TID251"]
 
 [tool.ruff.lint.isort]
 # Test helpers in tests/support.py.
