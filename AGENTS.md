@@ -52,7 +52,7 @@ project will follow, use `grill-architecture`.
 ### Structure checks
 
 `lint-imports`, Ruff's `TID251` and `scripts/check_file_size.py` fail CI on
-import cycles and layer breaks, on environment reads outside `settings.py`, and
-on files longer than the script's `MAX_LINES`. They have no baselines: fix a
-violation in the code. An exclusion is only for code the rule is wrong for by
-design, with its reason beside it.
+import cycles and layer breaks, on `os.environ` and `os.getenv` (read
+configuration through `Settings`), and on files longer than the script's `MAX_LINES`. Fix what the checks report.
+When a line truly needs an exception, suppress it inline at that line with its
+reason; config only selects rules and names generated, vendored and build files.
