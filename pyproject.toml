@@ -76,11 +76,11 @@ extend-select = ["I", "B", "UP", "SIM", "RUF", "BLE", "TID251"]
 "os.getenv".msg = "Read configuration through `wacli_mcp.settings.Settings`."
 
 [tool.ruff.lint.per-file-ignores]
-# settings.py owns environment variables. Test fakes run as subprocesses configured by environment variables.
+# settings.py owns the environment variables the server reads.
 "src/wacli_mcp/settings.py" = ["TID251"]
-"tests/**" = ["TID251"]
-# Baseline of existing TID251 violations. It only shrinks.
-"src/wacli_mcp/transcription.py" = ["TID251"]
+# Fake executables that tests start as subprocesses and configure through environment variables.
+"tests/fake_wacli.py" = ["TID251"]
+"tests/fake_transcription_service.py" = ["TID251"]
 
 [tool.ruff.lint.isort]
 # Test helpers in tests/support.py.
@@ -110,7 +110,7 @@ layers = [
 
 [tool.basedpyright]
 pythonVersion = "3.11"
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 typeCheckingMode = "standard"
 venvPath = "."
 venv = ".venv"

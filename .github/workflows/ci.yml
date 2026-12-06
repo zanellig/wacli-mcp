@@ -23,11 +23,30 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
-      - run: uv run --no-sync ruff check .
+      # TID251 runs in the structure job.
+      - run: uv run --no-sync ruff check --extend-ignore TID251 .
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync basedpyright
-      - run: uv run --no-sync lint-imports
       - run: uv run --no-sync pytest
+
+  structure:
+    name: structure checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      # Each check runs even when an earlier one fails, so the job reports all of them.
+      - name: Environment reads outside settings.py (Ruff TID251)
+        run: uv run --no-sync ruff check --select TID251 .
+      - name: Import cycles and layers
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync lint-imports
+      - name: File length
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync python scripts/check_file_size.py
 
   transcription:
     name: ${{ matrix.os }} / transcription extra
