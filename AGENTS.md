@@ -51,8 +51,8 @@ project will follow, use `grill-architecture`.
 
 ### Structure checks
 
-`lint-imports`, Ruff's `TID251` and `tests/test_file_size.py` fail CI on import
-cycles and layer breaks, on environment reads outside `settings.py`, and on
-files longer than the test's `MAX_LINES`. Their baselines (the TID251 entry in `pyproject.toml`'s
-`per-file-ignores` and `OVERSIZED` in the test) only shrink: fix the code, and
-delete the entry once it passes.
+`lint-imports`, Ruff's `TID251` and `scripts/check_file_size.py` fail CI on
+import cycles and layer breaks, on environment reads outside `settings.py`, and
+on files longer than the script's `MAX_LINES`. They have no baselines: fix a
+violation in the code. An exclusion is only for code the rule is wrong for by
+design, with its reason beside it.
