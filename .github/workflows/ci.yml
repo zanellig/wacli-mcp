@@ -39,7 +39,7 @@ jobs:
           python-version: "3.13"
       - run: uv sync --locked
       # Each check runs even when an earlier one fails, so the job reports all of them.
-      - name: Environment reads outside settings.py (Ruff TID251)
+      - name: Environment reads (Ruff TID251)
         run: uv run --no-sync ruff check --select TID251 .
       - name: Import cycles and layers
         if: ${{ !cancelled() }}

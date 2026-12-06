@@ -75,13 +75,6 @@ extend-select = ["I", "B", "UP", "SIM", "RUF", "BLE", "TID251"]
 "os.environ".msg = "Read configuration through `wacli_mcp.settings.Settings`."
 "os.getenv".msg = "Read configuration through `wacli_mcp.settings.Settings`."
 
-[tool.ruff.lint.per-file-ignores]
-# settings.py owns the environment variables the server reads.
-"src/wacli_mcp/settings.py" = ["TID251"]
-# Fake executables that tests start as subprocesses and configure through environment variables.
-"tests/fake_wacli.py" = ["TID251"]
-"tests/fake_transcription_service.py" = ["TID251"]
-
 [tool.ruff.lint.isort]
 # Test helpers in tests/support.py.
 known-local-folder = ["support", "fake_wacli"]
