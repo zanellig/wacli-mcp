@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from typing import Literal
@@ -128,12 +127,22 @@ class Settings(BaseSettings):
         return (self.media_dir or default_media_dir()).expanduser().resolve()
 
 
+class _UserCacheFolders(BaseSettings):
+    """The variables that move the per-user cache folder on Windows and Linux. Empty counts as unset."""
+
+    model_config = SettingsConfigDict(env_ignore_empty=True)
+
+    localappdata: Path | None = None
+    xdg_cache_home: Path | None = None
+
+
 def default_media_dir() -> Path:
     """The per-user cache directory: `%LOCALAPPDATA%`, `~/Library/Caches`, or `$XDG_CACHE_HOME`."""
+    folders = _UserCacheFolders()
     if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        base = folders.localappdata or Path.home() / "AppData" / "Local"
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Caches"
     else:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        base = folders.xdg_cache_home or Path.home() / ".cache"
     return base / "wacli-mcp" / "media"
