@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 
@@ -36,6 +38,23 @@ def text_of(result: CallToolResult) -> str:
     block = result.content[0]
     assert isinstance(block, TextContent)
     return block.text
+
+
+def items_of(result: CallToolResult) -> dict[str, dict[str, Any]]:
+    """The items of a successful get_media result, by message id."""
+    assert not result.is_error, text_of(result)
+    return {item["id"]: item for item in json.loads(text_of(result))["items"]}
+
+
+def downloads(log: list[list[str]]) -> list[list[str]]:
+    """The `media download` calls in a fake wacli call log."""
+    return [argv for argv in log if "download" in argv]
+
+
+async def get_media(ids: list[str], *, transcriber: Transcriber | None = None, **arguments: Any) -> CallToolResult:
+    """Call get_media on a fresh server for the test chat."""
+    async with Client(make_server(sync_before_read=False, transcriber=transcriber)) as client:
+        return await client.call_tool("get_media", {"chat": JID, "message_ids": ids, **arguments})
 
 
 @dataclass
