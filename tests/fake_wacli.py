@@ -3,13 +3,7 @@
 Output shapes follow wacli v0.26.1: `messages list` and `messages search` return a page
 object, `messages context` returns a bare list.
 
-Environment:
-    FAKE_WACLI_LOG: file that receives one JSON array (the argv) per call.
-    FAKE_WACLI_SYNC_ERROR: when set, `sync` fails with this error text.
-    FAKE_WACLI_SEND_TO: the `to` JID that `send text` reports (defaults to the `--to` value).
-    FAKE_WACLI_HUGE: when set, `chats list` prints this many extra bytes.
-    FAKE_WACLI_VOICE_NOTES: when set, `messages list` also returns this many voice notes (VOICE0, VOICE1, ...).
-    FAKE_WACLI_DEFAULT_ACCOUNT: the account `doctor` reports when no `--account` is given.
+Tests configure it through `FAKE_WACLI_*` environment variables; see `FakeWacliConfig`.
 
 `media download` writes a file whose kind depends on the message id; see MEDIA.
 """
@@ -17,10 +11,31 @@ Environment:
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 from typing import NoReturn
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class FakeWacliConfig(BaseSettings):
+    """What a test sets for one call, as `FAKE_WACLI_<FIELD>`. Empty counts as unset."""
+
+    model_config = SettingsConfigDict(env_prefix="FAKE_WACLI_", env_ignore_empty=True)
+
+    # File that receives one JSON array (the argv) per call.
+    log: Path | None = None
+    # When set, `sync` fails with this error text.
+    sync_error: str | None = None
+    # The `to` JID that `send text` reports, instead of the `--to` value.
+    send_to: str | None = None
+    # `chats list` prints a chat name this many bytes long.
+    huge: int = 0
+    # `messages list` also returns this many voice notes (VOICE0, VOICE1, ...).
+    voice_notes: int = 0
+    # The account `doctor` reports when no `--account` is given.
+    default_account: str = "default"
+
 
 GLOBAL_FLAGS_WITH_VALUE = {"--account", "--store", "--timeout"}
 GLOBAL_SWITCHES = {"--json", "--read-only"}
@@ -92,9 +107,9 @@ def reply(data: object = None, error: str | None = None) -> NoReturn:
 
 def main() -> None:
     argv = sys.argv[1:]
-    log = os.environ.get("FAKE_WACLI_LOG")
-    if log:
-        with open(log, "a", encoding="utf-8") as handle:
+    config = FakeWacliConfig()
+    if config.log:
+        with open(config.log, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(argv) + "\n")
 
     read_only = "--read-only" in argv
@@ -114,18 +129,15 @@ def main() -> None:
 
     if rest[:1] == ["doctor"]:
         # Each named account gets its own store, as in wacli.
-        default = os.environ.get("FAKE_WACLI_DEFAULT_ACCOUNT", "default")
-        account = argv[argv.index("--account") + 1] if "--account" in argv else default
+        account = argv[argv.index("--account") + 1] if "--account" in argv else config.default_account
         store = argv[argv.index("--store") + 1] if "--store" in argv else f"/fake/stores/{account}"
         reply({"authenticated": True, "connected": False, "store_dir": store})
     if rest[:1] == ["sync"]:
-        error = os.environ.get("FAKE_WACLI_SYNC_ERROR")
-        if error:
-            reply(error=error)
+        if config.sync_error:
+            reply(error=config.sync_error)
         reply({"messages_synced": 0})
     if command == "chats list":
-        huge = int(os.environ.get("FAKE_WACLI_HUGE", "0"))
-        name = "x" * huge if huge else "Ada"
+        name = "x" * config.huge if config.huge else "Ada"
         reply([{"jid": MESSAGE["ChatJID"], "kind": "dm", "name": name, "unread": True, "unread_count": 1}])
     if command == "chats show":
         jid = rest[rest.index("--jid") + 1]
@@ -135,7 +147,7 @@ def main() -> None:
     if command in {"messages list", "messages search"}:
         voice_notes = [
             {**MESSAGE, "MsgID": f"VOICE{n}", "Text": "[Audio]", "DisplayText": "Sent audio", "MediaType": "audio"}
-            for n in range(int(os.environ.get("FAKE_WACLI_VOICE_NOTES", "0")))
+            for n in range(config.voice_notes)
         ]
         reply(
             {
@@ -152,7 +164,7 @@ def main() -> None:
     if command == "send text":
         if read_only:
             reply(error="read-only mode: command would intentionally modify WhatsApp or the local store")
-        to = os.environ.get("FAKE_WACLI_SEND_TO") or rest[rest.index("--to") + 1]
+        to = config.send_to or rest[rest.index("--to") + 1]
         reply({"sent": True, "to": to, "id": "SENT1"})
     if command == "media download":
         message_id = rest[rest.index("--id") + 1]
