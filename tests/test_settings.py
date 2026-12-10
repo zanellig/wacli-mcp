@@ -30,3 +30,12 @@ def test_media_root_defaults_to_the_user_cache_folder(
         local_app_data = xdg_cache_home = None
     expected = _default_cache(Path.home(), local_app_data, xdg_cache_home) / "wacli-mcp" / "media"
     assert Settings().media_root == expected.expanduser().resolve()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows variable names ignore case")
+def test_media_root_reads_only_the_uppercase_variable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("WACLI_MCP_MEDIA_DIR")
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("xdg_cache_home", str(tmp_path / "lowercase"))
+    expected = _default_cache(Path.home(), None, None) / "wacli-mcp" / "media"
+    assert Settings().media_root == expected.expanduser().resolve()

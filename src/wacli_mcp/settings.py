@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
@@ -118,11 +117,9 @@ class Settings(BaseSettings):
         description="Language code such as `es` or `en`. Unset: Whisper detects the language of each file.",
     )
 
-    @cached_property
+    @property
     def media_root(self) -> Path:
         """The media folder as an absolute path: `media_dir`, or the default in the user cache directory.
-
-        Resolved on first use and kept, so one server uses one folder.
 
         Both the attachment cache and the shared transcription service, which keeps its files in
         `.transcriber` inside it, find their folder here.
@@ -133,10 +130,10 @@ class Settings(BaseSettings):
 class _UserCacheFolders(BaseSettings):
     """The variables that move the per-user cache folder on Windows and Linux. Empty counts as unset."""
 
-    model_config = SettingsConfigDict(env_ignore_empty=True)
+    model_config = SettingsConfigDict(case_sensitive=True, env_ignore_empty=True)
 
-    localappdata: Path | None = None
-    xdg_cache_home: Path | None = None
+    localappdata: Path | None = Field(default=None, validation_alias="LOCALAPPDATA")
+    xdg_cache_home: Path | None = Field(default=None, validation_alias="XDG_CACHE_HOME")
 
 
 def _default_media_dir() -> Path:
