@@ -277,6 +277,8 @@ uv sync --locked
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync basedpyright
+uv run --no-sync lint-imports
+uv run --no-sync python scripts/check_file_size.py
 uv run --no-sync pytest
 ```
 

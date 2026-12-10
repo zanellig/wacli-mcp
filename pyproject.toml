@@ -60,6 +60,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
+    "import-linter>=2.17",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
@@ -68,15 +69,41 @@ dev = [
 line-length = 120
 
 [tool.ruff.lint]
-extend-select = ["I", "B", "UP", "SIM", "RUF", "BLE"]
+extend-select = ["I", "B", "UP", "SIM", "RUF", "BLE", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.environ".msg = "Read configuration through `wacli_mcp.settings.Settings`."
+"os.getenv".msg = "Read configuration through `wacli_mcp.settings.Settings`."
 
 [tool.ruff.lint.isort]
 # Test helpers in tests/support.py.
 known-local-folder = ["support", "fake_wacli"]
 
+[tool.importlinter]
+root_package = "wacli_mcp"
+
+[[tool.importlinter.contracts]]
+name = "Modules import each other without cycles"
+type = "acyclic_siblings"
+ancestors = ["wacli_mcp"]
+
+[[tool.importlinter.contracts]]
+# Each module imports only from the layers below it. `:` separates modules in one layer that must not import each other.
+name = "The server sits on its helpers, the services and the adapters, in that order"
+type = "layers"
+containers = ["wacli_mcp"]
+exhaustive = true
+layers = [
+    "server",
+    "attachments : confirmation",
+    "media : transcription_service",
+    "wacli : transcription",
+    "settings : _version",
+]
+
 [tool.basedpyright]
 pythonVersion = "3.11"
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 typeCheckingMode = "standard"
 venvPath = "."
 venv = ".venv"
