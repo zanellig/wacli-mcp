@@ -11,17 +11,16 @@ Tests configure it through `FAKE_WACLI_*` environment variables; see `FakeWacliC
 from __future__ import annotations
 
 import json
+import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
-class FakeWacliConfig(BaseSettings):
+@dataclass(frozen=True)
+class FakeWacliConfig:
     """What a test sets for one call, as `FAKE_WACLI_<FIELD>`. Empty counts as unset."""
-
-    model_config = SettingsConfigDict(env_prefix="FAKE_WACLI_", env_ignore_empty=True)
 
     # File that receives one JSON array (the argv) per call.
     log: Path | None = None
@@ -35,6 +34,25 @@ class FakeWacliConfig(BaseSettings):
     voice_notes: int = 0
     # The account `doctor` reports when no `--account` is given.
     default_account: str = "default"
+
+    @classmethod
+    def from_environment(cls) -> FakeWacliConfig:
+        # A fake executable that tests configure per call. It starts once per wacli call, and importing
+        # pydantic-settings measured 0.65 s per start on Windows (local suite 46 s -> 217 s).
+        environment = os.environ  # noqa: TID251  # read once here; pydantic-settings costs 0.65 s per start
+
+        def get(name: str) -> str | None:
+            return environment.get(f"FAKE_WACLI_{name}") or None
+
+        log = get("LOG")
+        return cls(
+            log=Path(log) if log else None,
+            sync_error=get("SYNC_ERROR"),
+            send_to=get("SEND_TO"),
+            huge=int(get("HUGE") or 0),
+            voice_notes=int(get("VOICE_NOTES") or 0),
+            default_account=get("DEFAULT_ACCOUNT") or "default",
+        )
 
 
 GLOBAL_FLAGS_WITH_VALUE = {"--account", "--store", "--timeout"}
@@ -107,7 +125,7 @@ def reply(data: object = None, error: str | None = None) -> NoReturn:
 
 def main() -> None:
     argv = sys.argv[1:]
-    config = FakeWacliConfig()
+    config = FakeWacliConfig.from_environment()
     if config.log:
         with open(config.log, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(argv) + "\n")
