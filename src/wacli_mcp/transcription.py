@@ -116,7 +116,8 @@ def _expose_cuda_libraries() -> None:
     for root in spec.submodule_search_locations:
         for bin_dir in sorted(Path(root).glob("*/bin")):
             os.add_dll_directory(str(bin_dir))
-            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+            # Libraries that CTranslate2 and cuDNN load themselves search PATH, not add_dll_directory folders.
+            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")  # noqa: TID251
 
 
 def _cuda_device_count() -> int:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from typing import Literal
@@ -125,15 +124,25 @@ class Settings(BaseSettings):
         Both the attachment cache and the shared transcription service, which keeps its files in
         `.transcriber` inside it, find their folder here.
         """
-        return (self.media_dir or default_media_dir()).expanduser().resolve()
+        return (self.media_dir or _default_media_dir()).expanduser().resolve()
 
 
-def default_media_dir() -> Path:
+class _UserCacheFolders(BaseSettings):
+    """The variables that move the per-user cache folder on Windows and Linux. Empty counts as unset."""
+
+    model_config = SettingsConfigDict(case_sensitive=True, env_ignore_empty=True)
+
+    localappdata: Path | None = Field(default=None, validation_alias="LOCALAPPDATA")
+    xdg_cache_home: Path | None = Field(default=None, validation_alias="XDG_CACHE_HOME")
+
+
+def _default_media_dir() -> Path:
     """The per-user cache directory: `%LOCALAPPDATA%`, `~/Library/Caches`, or `$XDG_CACHE_HOME`."""
+    folders = _UserCacheFolders()
     if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        base = folders.localappdata or Path.home() / "AppData" / "Local"
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Caches"
     else:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        base = folders.xdg_cache_home or Path.home() / ".cache"
     return base / "wacli-mcp" / "media"
