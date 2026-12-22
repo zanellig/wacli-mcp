@@ -36,6 +36,17 @@ def to_json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=1)
 
 
+def _cap_transcripts(transcripts: list[tuple[dict[str, Any], str]], length: int) -> None:
+    """Show at most `length` characters of each full text on its entry. Short texts stay whole."""
+    for entry, text in transcripts:
+        if len(text) > length + _TRUNCATION_OVERHEAD:
+            entry["transcript"] = text[:length] + _TRUNCATED_MARK
+            entry["transcript_truncated"] = True
+        else:
+            entry["transcript"] = text
+            entry.pop("transcript_truncated", None)
+
+
 def fit_transcripts(payload: dict[str, Any], entries: list[dict[str, Any]], limit: int) -> bool:
     """Shorten the longest transcripts in `entries` until `to_json(payload)` fits in `limit` characters.
 
@@ -45,40 +56,27 @@ def fit_transcripts(payload: dict[str, Any], entries: list[dict[str, Any]], limi
     `transcript_file`, when present, has the full text. If even empty transcripts don't fit, the text
     is left out (`transcript_omitted`). Returns whether the payload fits now.
     """
-    full = {id(entry): entry["transcript"] for entry in entries if isinstance(entry.get("transcript"), str)}
+    full = [(entry, entry["transcript"]) for entry in entries if isinstance(entry.get("transcript"), str)]
     if len(to_json(payload)) <= limit:
         return True
     if not full:
         return False
 
-    def cap_at(length: int) -> None:
-        for entry in entries:
-            text = full.get(id(entry))
-            if text is None:
-                continue
-            if len(text) > length + _TRUNCATION_OVERHEAD:
-                entry["transcript"] = text[:length] + _TRUNCATED_MARK
-                entry["transcript_truncated"] = True
-            else:
-                entry["transcript"] = text
-                entry.pop("transcript_truncated", None)
-
-    low, high, best = 0, max(len(text) for text in full.values()), None
+    low, high, best = 0, max(len(text) for _, text in full), None
     while low <= high:
         middle = (low + high) // 2
-        cap_at(middle)
+        _cap_transcripts(full, middle)
         if len(to_json(payload)) <= limit:
             best, low = middle, middle + 1
         else:
             high = middle - 1
     if best is not None:
-        cap_at(best)
+        _cap_transcripts(full, best)
         return True
-    for entry in entries:
-        if id(entry) in full:
-            entry.pop("transcript", None)
-            entry.pop("transcript_truncated", None)
-            entry["transcript_omitted"] = True
+    for entry, _ in full:
+        entry.pop("transcript", None)
+        entry.pop("transcript_truncated", None)
+        entry["transcript_omitted"] = True
     return len(to_json(payload)) <= limit
 
 
