@@ -125,7 +125,7 @@ def build_server(
         return text[:limit] + "\n... [truncated: lower `limit` or narrow the query]"
 
     async def ask(query: Awaitable[T]) -> T:
-        """Await a wacli call. The SDK hides the text of every exception but ToolError from the agent."""
+        """Await a wacli call. The SDK shows the agent only a ToolError's text, so a failure becomes one."""
         try:
             return await query
         except WacliError as exc:
@@ -332,21 +332,17 @@ def build_server(
         return jid
 
     async def dispatch(jid: str, text: str, reply_to_message_id: str | None) -> str:
-        args = ["send", "text", "--to", jid, "--message", text]
-        if reply_to_message_id:
-            args += ["--reply-to", reply_to_message_id]
-        if not settings.link_previews:
-            args.append("--no-preview")
         try:
-            data = await wacli.run_write(args)
+            sent = await wacli.send_text(jid, text, reply_to_message_id=reply_to_message_id)
         except WacliError as exc:
             raise ToolError(
                 f"{exc}. The send outcome may be unknown: check the chat with list_messages before retrying."
             ) from exc
-        payload: dict[str, Any] = {"sent": True, "result": data}
-        delivered_to = data.get("to") if isinstance(data, dict) else None
-        if isinstance(delivered_to, str) and delivered_to != jid:
-            payload["note"] = f"WhatsApp routed the message to {delivered_to}, the identifier it returned for {jid}."
+        payload: dict[str, Any] = {"sent": True, "result": sent.report}
+        if sent.delivered_to and sent.delivered_to != jid:
+            payload["note"] = (
+                f"WhatsApp routed the message to {sent.delivered_to}, the identifier it returned for {jid}."
+            )
         return render(payload)
 
     to_field = Field(
@@ -367,14 +363,6 @@ def build_server(
 
         return server
 
-    async def chat_name(chat_jid: str) -> str | None:
-        try:
-            chat = await wacli.run(["chats", "show", "--jid", chat_jid])
-        except WacliError:
-            return None
-        name = chat.get("name") if isinstance(chat, dict) else None
-        return name if isinstance(name, str) else ""
-
     async def confirm_send(
         to: str,
         text: str,
@@ -383,7 +371,7 @@ def build_server(
         jid = validate_send(to, text, reply_to_message_id)
         message = confirmation_message(
             chat_jid=jid,
-            chat_name=await chat_name(jid),
+            chat_name=await wacli.chat_name(jid),
             reply_to_message_id=reply_to_message_id,
             text=text,
         )

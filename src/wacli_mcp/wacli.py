@@ -1,4 +1,7 @@
-"""Runs the wacli executable and parses its JSON envelope."""
+"""The wacli command line: what each command takes, what it prints, and how it is run.
+
+wacli's flags, JSON field names and error texts stay in this module. Callers use one method per command.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +30,7 @@ _LOCKED_MARKERS = ("store is locked", "store locked")
 
 
 class WacliError(Exception):
-    """wacli failed, timed out, or printed something that is not its JSON envelope."""
+    """wacli failed, timed out, or printed something unexpected. The message is meant for the agent."""
 
 
 @dataclass
@@ -69,6 +72,14 @@ class MessagePage:
     more_available: bool = False
     # When wacli last synced the store these messages came from, if it says.
     last_sync_at: str | None = None
+
+
+@dataclass(frozen=True)
+class SentMessage:
+    # The JID WhatsApp delivered to. It can differ from the requested one, such as a LID for a phone number.
+    delivered_to: str | None
+    # Everything wacli reported about the send, including any warning.
+    report: Any
 
 
 @dataclass(frozen=True)
@@ -165,10 +176,10 @@ def _real_store_path(store: str) -> str:
 
 @dataclass
 class Wacli:
-    """wacli's commands. Command lines, JSON field names and error texts of wacli stay in this module.
+    """Runs wacli commands, without a shell. A method raises `WacliError` when its command fails.
 
-    Listing and searching first pull new messages when the store may be stale; `sync_state` says how
-    that went. Every method raises `WacliError` when its command fails.
+    Reads of chats, messages and contacts first pull new messages when the store may be stale;
+    `sync_state` says how that went.
 
     `command` is the argv prefix used to start wacli, for example `["wacli"]`.
     Tests replace it with a fake executable.
@@ -188,7 +199,7 @@ class Wacli:
 
     async def doctor(self) -> dict[str, Any]:
         """wacli's report on its own health: the linked account, the store and the connection."""
-        return _object(await self.run(["doctor"]))
+        return _object(await self._run(["doctor"]))
 
     async def store_dir(self) -> str:
         """The store folder wacli uses right now, which `WACLI_STORE_DIR` or a default account can select.
@@ -248,14 +259,29 @@ class Wacli:
         # Unlike the other two, this command prints a bare list.
         return MessagePage([_message(raw) for raw in _objects(await self._read(args))])
 
+    async def chat_name(self, chat_jid: str) -> str | None:
+        """The chat's name, empty if it has none, or `None` when wacli can't show this chat, for any reason."""
+        try:
+            chat = _object(await self._run(["chats", "show", "--jid", chat_jid]))
+        except WacliError:
+            return None
+        return str(chat.get("name") or "")
+
+    async def send_text(self, chat_jid: str, text: str, *, reply_to_message_id: str | None) -> SentMessage:
+        """Send a text message. After a `WacliError` the message may still have gone out."""
+        args = ["send", "text", "--to", chat_jid, "--message", text, *_option("--reply-to", reply_to_message_id)]
+        if not self.settings.link_previews:
+            args.append("--no-preview")
+        async with self._write_lock:
+            report = await self._run(args, read_only=False)
+        # The message is out by now, so a report in an unexpected form must not become an error.
+        return SentMessage(delivered_to=report.get("to") if isinstance(report, dict) else None, report=report)
+
     async def download_media(self, chat_jid: str, message_id: str, *, folder: Path, store: str) -> DownloadedMedia:
         """Save one message's attachment in `folder`. The error says why when there is nothing to download."""
+        args = ["media", "download", "--chat", chat_jid, "--id", message_id, "--output", str(folder)]
         try:
-            data = _object(
-                await self.run(
-                    ["media", "download", "--chat", chat_jid, "--id", message_id, "--output", str(folder)], store=store
-                )
-            )
+            data = _object(await self._run(args, store=store))
         except WacliError as exc:
             raise WacliError(_explain_download_error(str(exc))) from exc
         path = data.get("path")
@@ -283,7 +309,7 @@ class Wacli:
                 args += ["--store", self.settings.store]
         return args
 
-    async def run(
+    async def _run(
         self,
         args: Sequence[str],
         *,
@@ -366,12 +392,7 @@ class Wacli:
 
     async def _read(self, args: Sequence[str], *, store: str | None = None) -> Any:
         await self._refresh()
-        return await self.run(args, store=store)
-
-    async def run_write(self, args: Sequence[str], *, timeout: float | None = None) -> Any:
-        """Run a command that may change WhatsApp or the local store."""
-        async with self._write_lock:
-            return await self.run(args, read_only=False, timeout=timeout)
+        return await self._run(args, store=store)
 
     async def _refresh(self) -> None:
         """Pull new messages with a short one-shot sync, at most once per `sync_max_age_seconds`.
@@ -391,7 +412,7 @@ class Wacli:
             if state.attempted_at is not None and time.monotonic() - state.attempted_at < settings.sync_max_age_seconds:
                 return
             try:
-                await self.run(
+                await self._run(
                     [
                         "sync",
                         "--once",
