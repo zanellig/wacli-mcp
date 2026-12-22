@@ -134,20 +134,6 @@ def _load_transcript(path: Path) -> Transcript | None:
         return None
 
 
-def _explain(error: str) -> str:
-    lowered = error.lower()
-    if "no rows in result set" in lowered:
-        return "No message with this id in this chat. Check the chat and id with list_messages."
-    if "no downloadable media" in lowered:
-        return "This message has no attachment that wacli can download."
-    if any(code in lowered for code in ("403", "404", "410")):
-        return (
-            f"{error}. WhatsApp's servers no longer have this file. `wacli media download --retry-on-phone` "
-            "can ask your phone to upload it again."
-        )
-    return error
-
-
 class MediaLibrary:
     """Downloads attachments and keeps their transcripts beside them.
 
@@ -216,19 +202,13 @@ class MediaLibrary:
             raise MediaError(f"could not create the media folder: {exc}") from exc
         try:
             try:
-                data = await self.wacli.run(
-                    ["media", "download", "--chat", chat_jid, "--id", message_id, "--output", str(staging)],
-                    store=store,
-                )
+                download = await self.wacli.download_media(chat_jid, message_id, folder=staging, store=store)
             except WacliError as exc:
-                raise MediaError(_explain(str(exc))) from exc
-            if not isinstance(data, dict) or not isinstance(data.get("path"), str):
-                raise MediaError("wacli did not say where it saved the file")
-            downloaded = Path(data["path"]).resolve()
+                raise MediaError(str(exc)) from exc
+            downloaded = download.path.resolve()
             if downloaded.parent != staging or not downloaded.is_file():
                 raise MediaError("wacli saved the file somewhere other than the requested folder")
-            mime_type = str(data.get("mime_type") or "")
-            media_type = str(data.get("media_type") or "")
+            media_type, mime_type = download.media_type, download.mime_type
             target = folder / f"{_file_stem(message_id)}{extension_for(mime_type, downloaded.suffix)}"
             os.replace(downloaded, target)
             _write_json(

@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -39,6 +40,15 @@ class SyncState:
     error: str | None = None
 
 
+@dataclass(frozen=True)
+class DownloadedMedia:
+    """An attachment as wacli saved it: `path` is where wacli says the file is."""
+
+    path: Path
+    media_type: str
+    mime_type: str
+
+
 def inner_timeout(outer: float) -> float:
     """The `--timeout` passed to wacli: shorter than ours, so wacli gives up first and reports why.
 
@@ -52,6 +62,20 @@ def _object(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise WacliError("wacli did not print the JSON object this command returns")
     return data
+
+
+def _explain_download_error(error: str) -> str:
+    lowered = error.lower()
+    if "no rows in result set" in lowered:
+        return "No message with this id in this chat. Check the chat and id with list_messages."
+    if "no downloadable media" in lowered:
+        return "This message has no attachment that wacli can download."
+    if any(code in lowered for code in ("403", "404", "410")):
+        return (
+            f"{error}. WhatsApp's servers no longer have this file. `wacli media download --retry-on-phone` "
+            "can ask your phone to upload it again."
+        )
+    return error
 
 
 def _real_store_path(store: str) -> str:
@@ -101,6 +125,25 @@ class Wacli:
         if not isinstance(store, str) or not store:
             raise WacliError("wacli did not report its store folder")
         return _real_store_path(store)
+
+    async def download_media(self, chat_jid: str, message_id: str, *, folder: Path, store: str) -> DownloadedMedia:
+        """Save one message's attachment in `folder`. The error says why when there is nothing to download."""
+        try:
+            data = _object(
+                await self.run(
+                    ["media", "download", "--chat", chat_jid, "--id", message_id, "--output", str(folder)], store=store
+                )
+            )
+        except WacliError as exc:
+            raise WacliError(_explain_download_error(str(exc))) from exc
+        path = data.get("path")
+        if not isinstance(path, str):
+            raise WacliError("wacli did not say where it saved the file")
+        return DownloadedMedia(
+            path=Path(path),
+            media_type=str(data.get("media_type") or ""),
+            mime_type=str(data.get("mime_type") or ""),
+        )
 
     def _global_args(self, *, read_only: bool, timeout: float | None, store: str | None) -> list[str]:
         args = ["--json"]
