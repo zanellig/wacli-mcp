@@ -6,6 +6,10 @@ Every release has a page with these notes on the [releases page](https://github.
 
 ## [Unreleased]
 
+### Fixed
+
+- `list_messages` and `search_messages` return an empty `messages` list when nothing matches. They returned `null` with wacli's internal paging fields. `list_chats` and `search_contacts` return an empty list instead of `null`.
+
 ## [0.1.2] - 2026-11-25
 
 ### Fixed
