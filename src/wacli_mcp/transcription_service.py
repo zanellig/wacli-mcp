@@ -187,16 +187,19 @@ class _Service:
             return {"ok": True}
         if op != "transcribe":
             return {"ok": False, "error": f"unknown request {op!r}"}
-        path, model, device, language = (request.get(name) for name in ("path", "model", "device", "language"))
-        if not (isinstance(path, str) and isinstance(model, str) and isinstance(device, str)):
-            return {"ok": False, "error": "a transcription request needs `path`, `model` and `device`"}
-        if language is not None and not isinstance(language, str):
-            return {"ok": False, "error": "`language` must be a string or null"}
         try:
-            transcript = self.transcribe(Path(path), model, device, language)
+            return {"ok": True, "transcript": asdict(self.transcribe_requested(request))}
         except TranscriptionError as exc:
             return {"ok": False, "error": str(exc)}
-        return {"ok": True, "transcript": asdict(transcript)}
+
+    def transcribe_requested(self, request: dict[str, Any]) -> Transcript:
+        """Check a `transcribe` request's fields and run it. A bad field is a `TranscriptionError` too."""
+        path, model, device, language = (request.get(name) for name in ("path", "model", "device", "language"))
+        if not (isinstance(path, str) and isinstance(model, str) and isinstance(device, str)):
+            raise TranscriptionError("a transcription request needs `path`, `model` and `device`")
+        if language is not None and not isinstance(language, str):
+            raise TranscriptionError("`language` must be a string or null")
+        return self.transcribe(Path(path), model, device, language)
 
     def transcribe(self, path: Path, model: str, device: str, language: str | None) -> Transcript:
         """Transcribe once per file at a time, even when several sessions ask for it together."""
