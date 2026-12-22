@@ -100,16 +100,6 @@ def _entry_name(value: str) -> str:
     return f"~{_SAFE_NAME.sub('_', value)}-{hashlib.sha256(value.encode()).hexdigest()[:10]}"
 
 
-def _real_store_path(store: str) -> str:
-    """The store folder wacli picks for `store`, with links then resolved.
-
-    wacli cleans the path as text first (Go's `filepath.Abs` drops `x/..` without following `x`), so
-    this does the same with `abspath` before `realpath` follows links. In the other order,
-    `link/../store` would name a different folder than the one wacli opens.
-    """
-    return os.path.realpath(os.path.abspath(store))
-
-
 def _file_stem(message_id: str) -> str:
     """The attachment's file name without extension: only letters, digits, `_` and `-`, never dot-named."""
     stem = _SAFE_NAME.sub("_", message_id)
@@ -163,7 +153,7 @@ class MediaLibrary:
 
     Layout: `<media dir>/store-<digest>/<chat>/<message id>/`. Each wacli store, which is one WhatsApp
     account, gets its own tree, so a path handed out for one account is never overwritten by another.
-    Callers resolve the store once per tool call with `resolve_store` and pass it to every method, and
+    Callers resolve the store once per tool call with `Wacli.store_dir` and pass it to every method, and
     every wacli command in that call runs with that `--store`, so a change of wacli's default account
     can't mix two accounts in one tree.
     Each message folder holds the attachment, named `<message id><ext>`, and dot-named metadata: the
@@ -179,24 +169,6 @@ class MediaLibrary:
         # Transcriptions in progress, by transcript path. A request for a file that is already being
         # transcribed, such as a retry after a client timeout, waits for the same job.
         self._jobs: dict[Path, _Job] = {}
-
-    async def resolve_store(self) -> str:
-        """The store folder wacli uses right now, which `WACLI_STORE_DIR` or a default account can select.
-
-        Returned as the real path, with links resolved and the case kept: the same string is passed to
-        wacli as `--store` and keys the cache. Case is kept because Windows folders can be case-sensitive,
-        so `Team` and `team` may be different stores.
-        """
-        if self.settings.store and not self.settings.account:
-            return _real_store_path(self.settings.store)
-        try:
-            doctor = await self.wacli.run(["doctor"])
-        except WacliError as exc:
-            raise MediaError(f"could not ask wacli which store it uses: {exc}") from exc
-        store = doctor.get("store_dir") if isinstance(doctor, dict) else None
-        if not isinstance(store, str) or not store:
-            raise MediaError("wacli did not report its store folder")
-        return _real_store_path(store)
 
     def _folder(self, store: str, chat_jid: str, message_id: str) -> tuple[Path, dict[str, Any]]:
         store_root = (self.root / f"store-{hashlib.sha256(store.encode()).hexdigest()[:12]}").resolve()

@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StrictBool
 from wacli_mcp._version import __version__
 from wacli_mcp.attachments import MAX_PER_CALL, Attachments, fit_transcripts, to_json
 from wacli_mcp.confirmation import ConfirmationLedger, confirmation_key, confirmation_message
-from wacli_mcp.media import MediaError, MediaLibrary
+from wacli_mcp.media import MediaLibrary
 from wacli_mcp.settings import Settings
 from wacli_mcp.transcription import Transcriber, WhisperTranscriber
 from wacli_mcp.transcription_service import SharedTranscriber
@@ -185,7 +185,7 @@ def build_server(
     async def whatsapp_status() -> str:
         """Check that wacli is installed, linked to WhatsApp, and has a readable message store."""
         try:
-            doctor = await wacli.run(["doctor"])
+            doctor = await wacli.doctor()
         except WacliError as exc:
             raise ToolError(str(exc)) from exc
         state = wacli.sync_state
@@ -250,8 +250,8 @@ def build_server(
             return await read(args, compact=True)
         # Read the messages and their voice notes from one store, even if wacli's default account changes.
         try:
-            store = await library.resolve_store()
-        except MediaError as exc:
+            store = await wacli.store_dir()
+        except WacliError as exc:
             raise ToolError(str(exc)) from exc
         payload = await read_payload(args, compact=True, store=store)
         result = payload.get("result")
@@ -354,8 +354,8 @@ def build_server(
         if not all(_MESSAGE_ID_RE.fullmatch(message_id) for message_id in ids):
             raise ToolError("message_ids must be message `id`s from list_messages or search_messages")
         try:
-            store = await library.resolve_store()
-        except MediaError as exc:
+            store = await wacli.store_dir()
+        except WacliError as exc:
             raise ToolError(str(exc)) from exc
         media = await attachments.collect(store, jid, ids, transcribe=transcribe, progress=ctx.report_progress)
         payload: dict[str, Any] = {"notice": UNTRUSTED_NOTICE, "media_dir": str(library.root), "items": media.items}

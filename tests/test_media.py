@@ -218,8 +218,8 @@ async def test_store_with_a_link_then_dotdot_matches_wacli(tmp_path: Path) -> No
     (tmp_path / "accounts" / "store").mkdir(parents=True)
     (tmp_path / "accounts" / "current").symlink_to(tmp_path / "archive" / "team", target_is_directory=True)
     settings = Settings(store=str(tmp_path / "accounts" / "current" / ".." / "store"))
-    library = MediaLibrary(settings, Wacli(settings, command=(sys.executable, str(FAKE_WACLI))), FakeTranscriber())
-    assert await library.resolve_store() == os.path.realpath(tmp_path / "accounts" / "store")
+    wacli = Wacli(settings, command=(sys.executable, str(FAKE_WACLI)))
+    assert await wacli.store_dir() == os.path.realpath(tmp_path / "accounts" / "store")
 
 
 # Transcription jobs
@@ -252,7 +252,7 @@ async def test_retries_join_the_transcription_already_running() -> None:
     """Clients that time out and ask again must not start more transcriptions or more threads."""
     transcriber = Blocking()
     library = library_with(transcriber)
-    media = await library.fetch(await library.resolve_store(), JID, "VOICE1")
+    media = await library.fetch(await library.wacli.store_dir(), JID, "VOICE1")
     results: list[Transcript] = []
 
     async with anyio.create_task_group() as tg:
@@ -278,7 +278,7 @@ async def test_too_many_running_transcriptions_is_an_error(monkeypatch: pytest.M
     monkeypatch.setattr("wacli_mcp.media.MAX_TRANSCRIPTION_JOBS", 1)
     transcriber = Blocking()
     library = library_with(transcriber)
-    store = await library.resolve_store()
+    store = await library.wacli.store_dir()
     first, second = await library.fetch(store, JID, "VOICE1"), await library.fetch(store, JID, "VOICE2")
     with anyio.move_on_after(0.1):
         await library.transcribe(first)
@@ -290,7 +290,7 @@ async def test_too_many_running_transcriptions_is_an_error(monkeypatch: pytest.M
 
 async def test_failed_thread_start_releases_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
     library = library_with(FakeTranscriber())
-    media = await library.fetch(await library.resolve_store(), JID, "VOICE1")
+    media = await library.fetch(await library.wacli.store_dir(), JID, "VOICE1")
 
     def refuse(self: threading.Thread) -> None:
         raise RuntimeError("can't start new thread")

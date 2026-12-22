@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -47,6 +48,22 @@ def inner_timeout(outer: float) -> float:
     return max(1.0, outer - min(10.0, outer * 0.2))
 
 
+def _object(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise WacliError("wacli did not print the JSON object this command returns")
+    return data
+
+
+def _real_store_path(store: str) -> str:
+    """The store folder wacli picks for `store`, with links then resolved.
+
+    wacli cleans the path as text first (Go's `filepath.Abs` drops `x/..` without following `x`), so
+    this does the same with `abspath` before `realpath` follows links. In the other order,
+    `link/../store` would name a different folder than the one wacli opens.
+    """
+    return os.path.realpath(os.path.abspath(store))
+
+
 @dataclass
 class Wacli:
     """Builds wacli argument lists and runs them without a shell.
@@ -66,6 +83,24 @@ class Wacli:
     def __post_init__(self) -> None:
         if not self.command:
             self.command = (self.settings.wacli_path,)
+
+    async def doctor(self) -> dict[str, Any]:
+        """wacli's report on its own health: the linked account, the store and the connection."""
+        return _object(await self.run(["doctor"]))
+
+    async def store_dir(self) -> str:
+        """The store folder wacli uses right now, which `WACLI_STORE_DIR` or a default account can select.
+
+        Returned as the real path, with links resolved and the case kept, so it can be passed back as
+        `store` and can key a cache. Case is kept because Windows folders can be case-sensitive, so
+        `Team` and `team` may be different stores.
+        """
+        if self.settings.store and not self.settings.account:
+            return _real_store_path(self.settings.store)
+        store = (await self.doctor()).get("store_dir")
+        if not isinstance(store, str) or not store:
+            raise WacliError("wacli did not report its store folder")
+        return _real_store_path(store)
 
     def _global_args(self, *, read_only: bool, timeout: float | None, store: str | None) -> list[str]:
         args = ["--json"]
