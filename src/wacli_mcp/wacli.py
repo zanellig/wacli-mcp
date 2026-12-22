@@ -41,6 +41,37 @@ class SyncState:
 
 
 @dataclass(frozen=True)
+class Message:
+    """One WhatsApp message. The fields with a default are empty for most messages."""
+
+    id: str
+    chat_jid: str
+    chat_name: str
+    sender_jid: str
+    sender_name: str
+    timestamp: str
+    from_me: bool
+    text: str
+    media_type: str = ""
+    media_caption: str = ""
+    filename: str = ""
+    reaction_emoji: str = ""
+    reaction_to_id: str = ""
+    forwarded: bool = False
+    edited: bool = False
+    deleted: bool = False
+
+
+@dataclass(frozen=True)
+class MessagePage:
+    messages: list[Message]
+    # Older or further matches were left out by `limit`.
+    more_available: bool = False
+    # When wacli last synced the store these messages came from, if it says.
+    last_sync_at: str | None = None
+
+
+@dataclass(frozen=True)
 class DownloadedMedia:
     """An attachment as wacli saved it: `path` is where wacli says the file is."""
 
@@ -62,6 +93,50 @@ def _object(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise WacliError("wacli did not print the JSON object this command returns")
     return data
+
+
+def _objects(data: Any) -> list[dict[str, Any]]:
+    # wacli is written in Go, which prints an empty list as `null`.
+    if data is None:
+        return []
+    if not isinstance(data, list):
+        raise WacliError("wacli did not print the JSON list this command returns")
+    return [_object(item) for item in data]
+
+
+def _message(raw: dict[str, Any]) -> Message:
+    """Keep the fields an agent needs and drop storage internals such as media paths."""
+    return Message(
+        id=raw.get("MsgID", ""),
+        chat_jid=raw.get("ChatJID", ""),
+        chat_name=raw.get("ChatName", ""),
+        sender_jid=raw.get("SenderJID", ""),
+        sender_name=raw.get("SenderName", ""),
+        timestamp=raw.get("Timestamp", ""),
+        from_me=raw.get("FromMe", False),
+        text=raw.get("DisplayText") or raw.get("Text") or "",
+        media_type=raw.get("MediaType", ""),
+        media_caption=raw.get("MediaCaption", ""),
+        filename=raw.get("Filename", ""),
+        reaction_emoji=raw.get("ReactionEmoji", ""),
+        reaction_to_id=raw.get("ReactionToID", ""),
+        forwarded=raw.get("IsForwarded", False),
+        edited=raw.get("Edited", False),
+        deleted=raw.get("Revoked", False) or raw.get("DeletedForMe", False),
+    )
+
+
+def _message_page(data: Any) -> MessagePage:
+    page = _object(data)
+    return MessagePage(
+        messages=[_message(raw) for raw in _objects(page.get("messages"))],
+        more_available=bool(_object(page.get("page") or {}).get("has_more")),
+        last_sync_at=_object(page.get("source") or {}).get("last_sync_at"),
+    )
+
+
+def _option(flag: str, value: str | None) -> list[str]:
+    return [flag, value] if value else []
 
 
 def _explain_download_error(error: str) -> str:
@@ -90,7 +165,10 @@ def _real_store_path(store: str) -> str:
 
 @dataclass
 class Wacli:
-    """Builds wacli argument lists and runs them without a shell.
+    """wacli's commands. Command lines, JSON field names and error texts of wacli stay in this module.
+
+    Listing and searching first pull new messages when the store may be stale; `sync_state` says how
+    that went. Every method raises `WacliError` when its command fails.
 
     `command` is the argv prefix used to start wacli, for example `["wacli"]`.
     Tests replace it with a fake executable.
@@ -125,6 +203,50 @@ class Wacli:
         if not isinstance(store, str) or not store:
             raise WacliError("wacli did not report its store folder")
         return _real_store_path(store)
+
+    async def list_chats(self, *, query: str | None, unread_only: bool, limit: int) -> list[dict[str, Any]]:
+        """Chats as wacli describes them, most recently active first."""
+        args = ["chats", "list", "--limit", str(limit), *_option("--query", query)]
+        if unread_only:
+            args.append("--unread")
+        return _objects(await self._read(args))
+
+    async def search_contacts(self, query: str, *, limit: int) -> list[dict[str, Any]]:
+        """Contacts as wacli describes them."""
+        # `--` keeps a query that starts with "-" from being read as a flag.
+        return _objects(await self._read(["contacts", "search", "--limit", str(limit), "--", query]))
+
+    async def list_messages(
+        self,
+        chat: str,
+        *,
+        limit: int,
+        before: str | None,
+        after: str | None,
+        from_them_only: bool,
+        store: str | None = None,
+    ) -> MessagePage:
+        """A chat's messages, newest first. `store` reads that store folder instead of the configured one."""
+        args = ["messages", "list", "--chat", chat, "--limit", str(limit)]
+        args += [*_option("--before", before), *_option("--after", after)]
+        if from_them_only:
+            args.append("--from-them")
+        return _message_page(await self._read(args, store=store))
+
+    async def search_messages(
+        self, query: str, *, chat: str | None, sender: str | None, after: str | None, before: str | None, limit: int
+    ) -> MessagePage:
+        """Messages whose text matches `query`, in one chat or in all of them."""
+        args = ["messages", "search", "--limit", str(limit), *_option("--chat", chat), *_option("--from", sender)]
+        args += [*_option("--after", after), *_option("--before", before), "--", query]
+        return _message_page(await self._read(args))
+
+    async def message_context(self, chat: str, message_id: str, *, before: int, after: int) -> MessagePage:
+        """One message with up to `before` messages before it and `after` messages after it."""
+        args = ["messages", "context", "--chat", chat, "--id", message_id]
+        args += ["--before", str(before), "--after", str(after)]
+        # Unlike the other two, this command prints a bare list.
+        return MessagePage([_message(raw) for raw in _objects(await self._read(args))])
 
     async def download_media(self, chat_jid: str, message_id: str, *, folder: Path, store: str) -> DownloadedMedia:
         """Save one message's attachment in `folder`. The error says why when there is nothing to download."""
@@ -242,28 +364,32 @@ class Wacli:
             )
         return returncode, bytes(stdout), bytes(stderr_tail)
 
+    async def _read(self, args: Sequence[str], *, store: str | None = None) -> Any:
+        await self._refresh()
+        return await self.run(args, store=store)
+
     async def run_write(self, args: Sequence[str], *, timeout: float | None = None) -> Any:
         """Run a command that may change WhatsApp or the local store."""
         async with self._write_lock:
             return await self.run(args, read_only=False, timeout=timeout)
 
-    async def refresh(self) -> SyncState:
+    async def _refresh(self) -> None:
         """Pull new messages with a short one-shot sync, at most once per `sync_max_age_seconds`.
 
-        Failures are recorded, not raised. When another wacli process owns the store
+        Failures are recorded in `sync_state`, not raised. When another wacli process owns the store
         (usually `wacli sync --follow`), the one-shot sync cannot run; that process keeps
         the store current instead.
         """
         settings = self.settings
         state = self.sync_state
         if settings.read_only or not settings.sync_before_read:
-            return state
+            return
         if state.attempted_at is not None and time.monotonic() - state.attempted_at < settings.sync_max_age_seconds:
-            return state
+            return
         async with self._write_lock:
             # Another caller may have synced while this one waited for the lock.
             if state.attempted_at is not None and time.monotonic() - state.attempted_at < settings.sync_max_age_seconds:
-                return state
+                return
             try:
                 await self.run(
                     [
@@ -287,4 +413,3 @@ class Wacli:
             else:
                 state.ok, state.locked_by_other, state.error = True, False, None
             state.attempted_at = time.monotonic()
-        return state
