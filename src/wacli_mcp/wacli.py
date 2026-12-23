@@ -151,8 +151,7 @@ def _message_page(data: Any) -> MessagePage:
 
 
 def _option(flag: str, value: str | None) -> list[str]:
-    # wacli treats some blank values as no filter and refuses others.
-    return [flag, value] if value and value.strip() else []
+    return [] if value is None else [flag, value]
 
 
 def _real_store_path(store: str) -> str:

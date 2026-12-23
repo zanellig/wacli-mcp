@@ -12,7 +12,7 @@ from mcp.client import Client
 from wacli_mcp.settings import Settings
 from wacli_mcp.wacli import Wacli
 
-from support import JID, get_media, items_of, make_server, text_of
+from support import JID, Calls, get_media, items_of, make_server, text_of
 
 pytestmark = pytest.mark.anyio
 
@@ -149,9 +149,22 @@ async def test_status_explains_a_store_it_cannot_read(monkeypatch: pytest.Monkey
     assert status["doctor"]["store_error"].startswith("wacli can't read its message store")
 
 
-@pytest.mark.parametrize("chat", ["", "  "])
-async def test_a_blank_chat_does_not_read_every_chat(chat: str) -> None:
+@pytest.mark.parametrize(
+    ("tool", "arguments", "parameters"),
+    [
+        ("list_chats", {}, ["query"]),
+        ("search_contacts", {}, ["query"]),
+        ("list_messages", {"chat": JID}, ["chat", "before", "after"]),
+        ("search_messages", {"query": "report"}, ["query", "chat", "sender", "before", "after"]),
+        ("get_message_context", {"chat": JID, "message_id": "MSG1"}, ["chat", "message_id"]),
+    ],
+)
+async def test_a_blank_value_does_not_widen_a_read(
+    calls: Calls, tool: str, arguments: dict[str, Any], parameters: list[str]
+) -> None:
     async with Client(make_server(sync_before_read=False)) as client:
-        for tool, arguments in (("list_messages", {}), ("get_message_context", {"message_id": "MSG1"})):
-            result = await client.call_tool(tool, {"chat": chat, **arguments})
-            assert result.is_error, tool
+        for parameter in parameters:
+            for blank in ("", "  "):
+                result = await client.call_tool(tool, {**arguments, parameter: blank})
+                assert result.is_error and parameter in text_of(result), (parameter, blank)
+    assert calls() == []
