@@ -1,6 +1,6 @@
 """The wacli command line: what each command takes, what it prints, and how it is run.
 
-wacli's flags, JSON field names and error texts stay in this module. Callers use one method per command.
+wacli's flags and JSON field names stay in this module. Callers use one method per command.
 """
 
 from __future__ import annotations
@@ -20,17 +20,12 @@ import anyio
 from anyio.abc import ByteReceiveStream, Process
 
 from wacli_mcp.settings import Settings
+from wacli_mcp.wacli_errors import WacliError, explain
 
 _STDERR_TAIL_BYTES = 4_000
 _DEFAULT_MAX_STDOUT_BYTES = 32 * 1024 * 1024
 # Keeps wacli from opening a console window per call when the server runs under a GUI client.
 _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-# wacli's lock error reads "store is locked (another wacli is running?): store locked: ...".
-_LOCKED_MARKERS = ("store is locked", "store locked")
-
-
-class WacliError(Exception):
-    """wacli failed, timed out, or printed something unexpected. The message is meant for the agent."""
 
 
 @dataclass
@@ -156,21 +151,8 @@ def _message_page(data: Any) -> MessagePage:
 
 
 def _option(flag: str, value: str | None) -> list[str]:
-    return [flag, value] if value else []
-
-
-def _explain_download_error(error: str) -> str:
-    lowered = error.lower()
-    if "no rows in result set" in lowered:
-        return "No message with this id in this chat. Check the chat and id with list_messages."
-    if "no downloadable media" in lowered:
-        return "This message has no attachment that wacli can download."
-    if any(code in lowered for code in ("403", "404", "410")):
-        return (
-            f"{error}. WhatsApp's servers no longer have this file. `wacli media download --retry-on-phone` "
-            "can ask your phone to upload it again."
-        )
-    return error
+    # wacli treats some blank values as no filter and refuses others.
+    return [flag, value] if value and value.strip() else []
 
 
 def _real_store_path(store: str) -> str:
@@ -208,7 +190,11 @@ class Wacli:
 
     async def doctor(self) -> dict[str, Any]:
         """wacli's report on its own health: the linked account, the store and the connection."""
-        return _object(await self._run(["doctor"]))
+        report = _object(await self._run(["doctor"]))
+        # doctor reports a store it can't read here, and succeeds.
+        if store_error := report.get("store_error"):
+            report["store_error"] = str(explain("doctor", store_error))
+        return report
 
     async def store_dir(self) -> str:
         """The store folder wacli uses right now, which `WACLI_STORE_DIR` or a default account can select.
@@ -277,7 +263,7 @@ class Wacli:
         return str(chat.get("name") or "")
 
     async def send_text(self, chat_jid: str, text: str, *, reply_to_message_id: str | None) -> SentMessage:
-        """Send a text message. After a `WacliError` the message may still have gone out."""
+        """Send a text message. After a `WacliError` it may still have gone out, unless `nothing_sent` is set."""
         args = ["send", "text", "--to", chat_jid, "--message", text, *_option("--reply-to", reply_to_message_id)]
         if not self.settings.link_previews:
             args.append("--no-preview")
@@ -289,10 +275,7 @@ class Wacli:
     async def download_media(self, chat_jid: str, message_id: str, *, folder: Path, store: str) -> DownloadedMedia:
         """Save one message's attachment in `folder`. The error says why when there is nothing to download."""
         args = ["media", "download", "--chat", chat_jid, "--id", message_id, "--output", str(folder)]
-        try:
-            data = _object(await self._run(args, store=store))
-        except WacliError as exc:
-            raise WacliError(_explain_download_error(str(exc))) from exc
+        data = _object(await self._run(args, store=store))
         path = data.get("path")
         if not isinstance(path, str):
             raise WacliError("wacli did not say where it saved the file")
@@ -352,7 +335,7 @@ class Wacli:
         if not isinstance(envelope, dict) or "success" not in envelope:
             raise WacliError("wacli returned JSON without the expected success/data/error envelope")
         if not envelope["success"]:
-            raise WacliError(str(envelope.get("error") or f"wacli exited with code {returncode}"))
+            raise explain(" ".join(args[:2]), str(envelope.get("error") or f"wacli exited with code {returncode}"))
         return envelope.get("data")
 
     async def _execute(self, argv: list[str], limit: float) -> tuple[int | None, bytes, bytes]:
@@ -392,6 +375,12 @@ class Wacli:
                     returncode = await process.wait()
         except TimeoutError as exc:
             raise WacliError(f"wacli timed out after {limit:g}s") from exc
+        except FileNotFoundError as exc:
+            raise WacliError(
+                f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
+                "WACLI_MCP_WACLI_PATH to its path.",
+                nothing_sent=True,
+            ) from exc
         except OSError as exc:
             raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}") from exc
         if overflow:
@@ -437,10 +426,9 @@ class Wacli:
                     pass_timeout=False,
                 )
             except WacliError as exc:
-                message = str(exc)
                 state.ok = False
-                state.locked_by_other = any(marker in message.lower() for marker in _LOCKED_MARKERS)
-                state.error = None if state.locked_by_other else message
+                state.locked_by_other = exc.store_locked
+                state.error = None if exc.store_locked else str(exc)
             else:
                 state.ok, state.locked_by_other, state.error = True, False, None
             state.attempted_at = time.monotonic()

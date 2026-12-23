@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from typing import Any
+from unittest.mock import ANY
 
 import anyio
 import pytest
@@ -117,7 +118,7 @@ async def test_message_context_is_compacted(calls: Calls) -> None:
     assert [m["id"] for m in json.loads(text)["result"]["messages"]] == ["MSG1", "MSG2"]
 
 
-NO_MESSAGES = {"messages": [], "store_last_sync_at": "2026-11-24T10:01:00Z"}
+NO_MESSAGES = {"messages": [], "note": ANY, "store_last_sync_at": "2026-11-24T10:01:00Z"}
 
 
 @pytest.mark.parametrize(
@@ -163,18 +164,18 @@ async def test_read_only_mode_never_writes_or_syncs(calls: Calls) -> None:
 
 
 async def test_sync_failure_is_reported_not_fatal(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FAKE_WACLI_SYNC_ERROR", "not authenticated; run `wacli auth`")
+    monkeypatch.setenv("FAKE_WACLI_FAIL", "sync: sync storage limit reached: messages is 5, limit is 5")
     async with Client(make_server()) as client:
         result = await client.call_tool("list_chats", {})
     assert not result.is_error
     payload = json.loads(text_of(result))
-    assert payload["sync_warning"].endswith("Details: not authenticated; run `wacli auth`")
+    assert payload["sync_warning"].endswith("Details: sync storage limit reached: messages is 5, limit is 5")
     assert payload["result"][0]["jid"] == JID
 
 
 async def test_store_owned_by_follow_is_a_note(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(
-        "FAKE_WACLI_SYNC_ERROR", "store is locked (another wacli is running?): store locked: resource busy"
+        "FAKE_WACLI_FAIL", "sync: store is locked (another wacli is running?): store locked: resource busy"
     )
     async with Client(make_server()) as client:
         payload = json.loads(text_of(await client.call_tool("list_chats", {})))

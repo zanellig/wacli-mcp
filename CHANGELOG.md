@@ -9,7 +9,10 @@ Every release has a page with these notes on the [releases page](https://github.
 ### Fixed
 
 - `list_messages` and `search_messages` return an empty `messages` list when nothing matches. They returned `null` with wacli's internal paging fields. `list_chats` and `search_contacts` return an empty list instead of `null`.
-- When a wacli command fails, the error is wacli's reason, such as "not authenticated; run `wacli auth`". It was the exit code followed by wacli's raw JSON.
+- When a wacli command fails, the error says what went wrong and what to do about it. It was the exit code followed by wacli's raw JSON. For example, `get_message_context` with an unknown id says "No message with this id in this chat" instead of "sql: no rows in result set".
+- `send_text` says "Nothing was sent" when wacli failed before it could send. It said the outcome may be unknown after every failure.
+- `list_messages` and `get_message_context` refuse a blank `chat`. `list_messages` read every chat.
+- `list_messages` and `search_messages` add a note to an empty result, because wacli answers the same for a chat it doesn't know.
 
 ## [0.1.2] - 2026-11-25
 

@@ -22,7 +22,8 @@ import anyio.lowlevel
 
 from wacli_mcp.settings import Settings
 from wacli_mcp.transcription import Transcriber, Transcript
-from wacli_mcp.wacli import Wacli, WacliError
+from wacli_mcp.wacli import Wacli
+from wacli_mcp.wacli_errors import WacliError
 
 # Python's built-in table, without the Windows registry: the registry maps image/jpeg to `.jfif`,
 # which some agents' file readers don't recognize as an image.
