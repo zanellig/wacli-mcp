@@ -100,6 +100,15 @@ def inner_timeout(outer: float) -> float:
     return max(1.0, outer - min(10.0, outer * 0.2))
 
 
+def _failure_envelope(stderr: str) -> str:
+    """The JSON envelope a failed command prints last on stderr, or all of `stderr` if it has none.
+
+    Warnings and sync progress come first, and wacli does not end its progress line.
+    """
+    _, start, rest = stderr.rpartition('{"success":')
+    return start + rest
+
+
 def _object(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise WacliError("wacli did not print the JSON object this command returns")
@@ -335,7 +344,8 @@ class Wacli:
         stdout = stdout_bytes.decode("utf-8", errors="replace").strip()
         stderr = stderr_bytes.decode("utf-8", errors="replace").strip()
         try:
-            envelope = json.loads(stdout)
+            # wacli prints a result on stdout and a failure on stderr.
+            envelope = json.loads(stdout or _failure_envelope(stderr))
         except json.JSONDecodeError:
             detail = stderr or stdout[-_STDERR_TAIL_BYTES:] or "no output"
             raise WacliError(f"wacli exited with code {returncode}: {detail}") from None

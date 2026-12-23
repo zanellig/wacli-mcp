@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import anyio
@@ -15,6 +16,9 @@ from mcp.types import (
     InputRequiredResult,
     InputResponses,
 )
+
+from wacli_mcp.settings import Settings
+from wacli_mcp.wacli import Wacli, WacliError
 
 from fake_wacli import NO_MATCH
 from support import JID, Calls, make_server, text_of
@@ -164,7 +168,7 @@ async def test_sync_failure_is_reported_not_fatal(monkeypatch: pytest.MonkeyPatc
         result = await client.call_tool("list_chats", {})
     assert not result.is_error
     payload = json.loads(text_of(result))
-    assert "not authenticated" in payload["sync_warning"]
+    assert payload["sync_warning"].endswith("Details: not authenticated; run `wacli auth`")
     assert payload["result"][0]["jid"] == JID
 
 
@@ -176,6 +180,14 @@ async def test_store_owned_by_follow_is_a_note(monkeypatch: pytest.MonkeyPatch) 
         payload = json.loads(text_of(await client.call_tool("list_chats", {})))
     assert "sync_warning" not in payload
     assert "sync --follow" in payload["sync_note"]
+
+
+async def test_a_crash_shows_what_wacli_printed() -> None:
+    """A crash prints plain text instead of the JSON envelope, so all of it is shown."""
+    wacli = Wacli(Settings(), command=(sys.executable, "-c", "import sys; sys.exit('panic: out of memory')"))
+    with pytest.raises(WacliError) as failure:
+        await wacli.doctor()
+    assert str(failure.value) == "wacli exited with code 1: panic: out of memory"
 
 
 async def test_oversized_output_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -56,7 +56,8 @@ async def test_downloads_are_reused(calls: Calls) -> None:
 
 async def test_one_bad_item_does_not_fail_the_batch() -> None:
     items = items_of(await get_media(["EXPIRED1", "TEXTONLY1", "PHOTO1"]))
-    assert "410" in items["EXPIRED1"]["error"] and "--retry-on-phone" in items["EXPIRED1"]["error"]
+    assert items["EXPIRED1"]["error"].startswith("download failed: HTTP 410. WhatsApp's servers")
+    assert "--retry-on-phone" in items["EXPIRED1"]["error"]
     assert "no attachment" in items["TEXTONLY1"]["error"]
     assert "path" in items["PHOTO1"]
 
