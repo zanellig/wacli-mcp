@@ -28,7 +28,10 @@ pytestmark = pytest.mark.anyio
 
 
 def answering(content: dict[str, Any], seen: list[str] | None = None) -> ElicitationFnT:
-    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult | ErrorData:
+    async def callback(
+        context: ClientRequestContext,  # noqa: ARG001  # ElicitationFnT fixes this name
+        params: ElicitRequestParams,
+    ) -> ElicitResult | ErrorData:
         if seen is not None:
             seen.append(params.message)
         return ElicitResult(action="accept", content=content)
@@ -40,7 +43,10 @@ def accepting(seen: list[str] | None = None) -> ElicitationFnT:
     return answering({"send": True}, seen)
 
 
-async def declining(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult | ErrorData:
+async def declining(
+    context: ClientRequestContext,  # noqa: ARG001  # ElicitationFnT fixes this name
+    params: ElicitRequestParams,  # noqa: ARG001  # ElicitationFnT fixes this name
+) -> ElicitResult | ErrorData:
     return ElicitResult(action="decline")
 
 
@@ -110,7 +116,7 @@ async def test_list_messages_is_read_only_and_compact(calls: Calls) -> None:
     assert reads[0][-5:] == ["--chat", "Ada", "--limit", "5", "--from-them"]
 
 
-async def test_message_context_is_compacted(calls: Calls) -> None:
+async def test_message_context_is_compacted() -> None:
     async with Client(make_server(sync_before_read=False)) as client:
         result = await client.call_tool("get_message_context", {"chat": JID, "message_id": "MSG1"})
     text = text_of(result)
