@@ -53,9 +53,11 @@ class MediaError(Exception):
     """An attachment could not be downloaded or transcribed. The message is meant for the agent."""
 
 
-# Not a failure: the transcription extra is optional, and callers report this as a note.
-class TranscriptionUnavailable(Exception):  # noqa: N818
-    """No transcript is saved for this file, and this server cannot make one."""
+@dataclass(frozen=True)
+class Unavailable:
+    """No transcript is saved for this file, and this server cannot make one. Not a failure: the extra is optional."""
+
+    reason: str
 
 
 @dataclass
@@ -226,14 +228,15 @@ class MediaLibrary:
     def transcript_path(self, media: MediaFile) -> Path:
         return media.path.with_name(f".transcript-{self.transcriber.cache_tag}.json")
 
-    async def transcribe(self, media: MediaFile) -> Transcript:
+    async def transcribe(self, media: MediaFile) -> Transcript | Unavailable:
         """Return the transcript of an audio or video attachment, making it if none is saved.
+
+        Returns `Unavailable` when none is saved and the transcription extra is missing.
 
         Transcription runs in its own thread, which finishes and saves the transcript even if every
         caller stops waiting. A later request for the same file joins the running job.
 
         Raises:
-            TranscriptionUnavailable: when no transcript is saved and the transcription extra is missing.
             MediaError: when the file cannot be decoded or transcribed, or too many jobs are running.
         """
         cache = self.transcript_path(media)
@@ -244,7 +247,7 @@ class MediaLibrary:
         if job is None:
             reason = self.transcriber.unavailable_reason()
             if reason:
-                raise TranscriptionUnavailable(reason)
+                return Unavailable(reason)
             if len(self._jobs) >= MAX_TRANSCRIPTION_JOBS:
                 raise MediaError(
                     f"{len(self._jobs)} transcriptions are already running. Ask for this one again once they finish."
