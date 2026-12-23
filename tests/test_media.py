@@ -62,7 +62,7 @@ async def test_one_bad_item_does_not_fail_the_batch() -> None:
     assert "path" in items["PHOTO1"]
 
 
-async def test_file_outside_the_download_folder_is_refused(media_dir: Path) -> None:
+async def test_file_outside_the_download_folder_is_refused() -> None:
     for _ in range(2):
         items = items_of(await get_media(["ESCAPE1"]))
         assert "somewhere other than" in items["ESCAPE1"]["error"]
@@ -293,7 +293,7 @@ async def test_failed_thread_start_releases_the_job(monkeypatch: pytest.MonkeyPa
     library = library_with(FakeTranscriber())
     media = await library.fetch(await library.wacli.store_dir(), JID, "VOICE1")
 
-    def refuse(self: threading.Thread) -> None:
+    def refuse(_thread: threading.Thread) -> None:
         raise RuntimeError("can't start new thread")
 
     with monkeypatch.context() as patch:

@@ -75,11 +75,6 @@ extend-select = ["I", "B", "UP", "SIM", "RUF", "BLE", "TID251", "C901", "ERA001"
 "os.environ".msg = "Read configuration through `wacli_mcp.settings.Settings`."
 "os.getenv".msg = "Read configuration through `wacli_mcp.settings.Settings`."
 
-[tool.ruff.lint.per-file-ignores]
-# Test doubles dispatch subcommands in one long branch chain. Tests request fixtures for their
-# side effects and give fakes the signature of the object they replace, so arguments go unused.
-"tests/**" = ["C901", "PLR0911", "PLR0912", "PLR0915", "ARG"]
-
 [tool.ruff.lint.isort]
 # Test helpers in tests/support.py.
 known-local-folder = ["support", "fake_wacli"]
