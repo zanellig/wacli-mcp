@@ -24,8 +24,10 @@ class FakeWacliConfig:
 
     # File that receives one JSON array (the argv) per call.
     log: Path | None = None
-    # When set, `sync` fails with this error text.
-    sync_error: str | None = None
+    # "<command>: <error>": this command fails with this error text, such as "sync: not authenticated".
+    fail: str = ""
+    # `doctor` reports that it can't read the store, for this reason.
+    store_error: str | None = None
     # The `to` JID that `send text` reports, instead of the `--to` value.
     send_to: str | None = None
     # `chats list` prints a chat name this many bytes long.
@@ -47,7 +49,8 @@ class FakeWacliConfig:
         log = get("LOG")
         return cls(
             log=Path(log) if log else None,
-            sync_error=get("SYNC_ERROR"),
+            fail=get("FAIL") or "",
+            store_error=get("STORE_ERROR"),
             send_to=get("SEND_TO"),
             huge=int(get("HUGE") or 0),
             voice_notes=int(get("VOICE_NOTES") or 0),
@@ -114,6 +117,8 @@ MEDIA = {
 
 # A chat or query with this text matches nothing. wacli is written in Go, which prints an empty list as null.
 NO_MATCH = "no-match"
+# wacli's error for a chat or message id that is not in its store.
+NO_ROWS = "sql: no rows in result set"
 
 CHAT_NAMES = {
     # A chat name someone chose to imitate prompt fields.
@@ -150,16 +155,19 @@ def main() -> None:
     command = " ".join(rest[:2])
     matches = NO_MATCH not in rest
 
+    failing, _, error = config.fail.partition(": ")
+    if error and " ".join(rest).startswith(failing):
+        if failing == "sync":
+            # wacli does not end its progress line, so the envelope follows on the same line.
+            print("Connected.\n\rSynced 25 messages...", end="", file=sys.stderr)
+        reply(error=error)
     if rest[:1] == ["doctor"]:
         # Each named account gets its own store, as in wacli.
         account = argv[argv.index("--account") + 1] if "--account" in argv else config.default_account
         store = argv[argv.index("--store") + 1] if "--store" in argv else f"/fake/stores/{account}"
-        reply({"authenticated": True, "connected": False, "store_dir": store})
+        report = {"authenticated": True, "connected": False, "store_dir": store}
+        reply({**report, "store_error": config.store_error} if config.store_error else report)
     if rest[:1] == ["sync"]:
-        if config.sync_error:
-            # wacli does not end its progress line, so the envelope follows on the same line.
-            print("Connected.\n\rSynced 25 messages...", end="", file=sys.stderr)
-            reply(error=config.sync_error)
         reply({"messages_synced": 0})
     if command == "chats list":
         name = "x" * config.huge if config.huge else "Ada"
@@ -168,7 +176,7 @@ def main() -> None:
     if command == "chats show":
         jid = rest[rest.index("--jid") + 1]
         if jid.startswith("999"):
-            reply(error="chat not found")
+            reply(error=NO_ROWS)
         reply({"jid": jid, "name": CHAT_NAMES.get(jid, "Ada")})
     if command in {"messages list", "messages search"}:
         voice_notes = [
@@ -184,6 +192,8 @@ def main() -> None:
             }
         )
     if command == "messages context":
+        if rest[rest.index("--id") + 1] not in {"MSG1", "MSG2"}:
+            reply(error=NO_ROWS)
         reply([MESSAGE, {**MESSAGE, "MsgID": "MSG2", "Text": "Sure", "DisplayText": "Sure", "FromMe": True}])
     if command == "contacts search":
         reply([{"jid": MESSAGE["ChatJID"], "phone": "15551234567", "name": "Ada"}] if matches else None)
@@ -196,7 +206,7 @@ def main() -> None:
         message_id = rest[rest.index("--id") + 1]
         output = Path(rest[rest.index("--output") + 1])
         if message_id.startswith("EXPIRED"):
-            reply(error="download failed: HTTP 410")
+            reply(error="download failed with status code 410")
         if message_id.startswith("ESCAPE"):
             # A wacli that reports a file outside the folder it was given.
             outside = output.parent / "escaped.jpg"

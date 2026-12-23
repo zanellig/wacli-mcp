@@ -103,7 +103,7 @@ layers = [
     "attachments : confirmation",
     "media : transcription_service",
     "wacli : transcription",
-    "settings : _version",
+    "settings : wacli_errors : _version",
 ]
 
 [tool.basedpyright]
