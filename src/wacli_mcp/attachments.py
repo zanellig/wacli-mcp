@@ -14,7 +14,7 @@ from typing import Any
 
 from mcp.types import ImageContent, TextContent
 
-from wacli_mcp.media import MediaError, MediaFile, MediaLibrary, TranscriptionUnavailable
+from wacli_mcp.media import MediaError, MediaFile, MediaLibrary, Unavailable
 from wacli_mcp.settings import Settings
 
 MAX_PER_CALL = 20
@@ -169,11 +169,11 @@ class Attachments:
     async def _add_transcript(self, entry: dict[str, Any], media: MediaFile, notes: dict[str, str]) -> None:
         try:
             transcript = await self.library.transcribe(media)
-        except TranscriptionUnavailable as exc:
-            notes["transcription_unavailable"] = str(exc)
-            return
         except MediaError as exc:
             entry["transcript_error"] = str(exc)
+            return
+        if isinstance(transcript, Unavailable):
+            notes["transcription_unavailable"] = transcript.reason
             return
         entry["transcript"] = transcript.text
         if transcript.language:
