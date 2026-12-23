@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run it replaces. Each push to main is a group of its own, so its run always
+# finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
