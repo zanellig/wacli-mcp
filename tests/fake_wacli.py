@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -144,128 +145,177 @@ def reply(data: object = None, error: str | None = None) -> NoReturn:
     sys.exit(0 if error is None else 1)
 
 
+@dataclass(frozen=True)
+class Call:
+    """One run of the fake: the arguments it received and what the test configured."""
+
+    argv: list[str]
+    config: FakeWacliConfig
+
+    @property
+    def words(self) -> list[str]:
+        """The arguments without wacli's global flags, so the command's name comes first."""
+        words: list[str] = []
+        arguments = iter(self.argv)
+        for argument in arguments:
+            if argument in GLOBAL_FLAGS_WITH_VALUE:
+                next(arguments, None)
+            elif argument not in GLOBAL_SWITCHES:
+                words.append(argument)
+        return words
+
+    @property
+    def read_only(self) -> bool:
+        return "--read-only" in self.argv
+
+    @property
+    def matches(self) -> bool:
+        return NO_MATCH not in self.argv
+
+    def value(self, flag: str) -> str:
+        return self.argv[self.argv.index(flag) + 1]
+
+
+def doctor(call: Call) -> NoReturn:
+    # Each named account gets its own store, as in wacli.
+    account = call.value("--account") if "--account" in call.argv else call.config.default_account
+    store = call.value("--store") if "--store" in call.argv else f"/fake/stores/{account}"
+    report = {
+        "authenticated": True,
+        "connected": False,
+        "store_dir": str(call.config.locked_store or store),
+        "lock_held": call.config.locked_store is not None,
+        "store": {"messages": 1, "last_sync_at": call.config.last_sync_at},
+    }
+    reply({**report, "store_error": call.config.store_error} if call.config.store_error else report)
+
+
 def emit(event: str, **data: object) -> None:
     print(json.dumps({"event": event, "data": data, "ts": 0}), file=sys.stderr, flush=True)
 
 
-def follow(events: tuple[str, ...]) -> NoReturn:
-    for event in events:
+def sync(call: Call) -> NoReturn:
+    for event in call.config.sync_events:
         emit(event)
-    if "logged_out" in events:
-        sys.exit(0)
-    time.sleep(600)
+    if "logged_out" not in call.config.sync_events:
+        time.sleep(600)
     sys.exit(0)
 
 
-def main() -> None:
-    argv = sys.argv[1:]
-    config = FakeWacliConfig.from_environment()
-    if config.log:
-        with open(config.log, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(argv) + "\n")
+def chats_list(call: Call) -> NoReturn:
+    name = "x" * call.config.huge if call.config.huge else "Ada"
+    chat = {"jid": MESSAGE["ChatJID"], "kind": "dm", "name": name, "unread": True, "unread_count": 1}
+    reply([chat] if call.matches else None)
 
-    read_only = "--read-only" in argv
-    rest: list[str] = []
-    skip = False
-    for index, arg in enumerate(argv):
-        if skip:
-            skip = False
-            continue
-        if arg in GLOBAL_FLAGS_WITH_VALUE and index + 1 < len(argv):
-            skip = True
-            continue
-        if arg in GLOBAL_SWITCHES:
-            continue
-        rest.append(arg)
-    command = " ".join(rest[:2])
-    matches = NO_MATCH not in rest
 
-    failing, _, error = config.fail.partition(": ")
-    if error and " ".join(rest).startswith(failing):
-        if "--events" in rest:
-            emit("error", message=error)
-            sys.exit(1)
-        print("warning: 5 sends in the last minute", file=sys.stderr)
-        reply(error=error)
-    if rest[:1] == ["doctor"]:
-        # Each named account gets its own store, as in wacli.
-        account = argv[argv.index("--account") + 1] if "--account" in argv else config.default_account
-        store = argv[argv.index("--store") + 1] if "--store" in argv else f"/fake/stores/{account}"
-        report = {
-            "authenticated": True,
-            "connected": False,
-            "store_dir": str(config.locked_store or store),
-            "lock_held": config.locked_store is not None,
-            "store": {"messages": 1, "last_sync_at": config.last_sync_at},
+def chats_show(call: Call) -> NoReturn:
+    jid = call.value("--jid")
+    if jid.startswith("999"):
+        reply(error=NO_ROWS)
+    reply({"jid": jid, "name": CHAT_NAMES.get(jid, "Ada")})
+
+
+def messages_page(call: Call) -> NoReturn:
+    voice_notes = [
+        {**MESSAGE, "MsgID": f"VOICE{n}", "Text": "[Audio]", "DisplayText": "Sent audio", "MediaType": "audio"}
+        for n in range(call.config.voice_notes)
+    ]
+    reply(
+        {
+            "fts": True,
+            "messages": [MESSAGE, *voice_notes] if call.matches else None,
+            "page": {"has_more": call.matches, "next_cursor": "c1" if call.matches else None},
+            "source": {"last_sync_at": "2026-11-24T10:01:00Z", "scope": "local_archive"},
         }
-        reply({**report, "store_error": config.store_error} if config.store_error else report)
-    if rest[:1] == ["sync"]:
-        follow(config.sync_events)
-    if command == "chats list":
-        name = "x" * config.huge if config.huge else "Ada"
-        chat = {"jid": MESSAGE["ChatJID"], "kind": "dm", "name": name, "unread": True, "unread_count": 1}
-        reply([chat] if matches else None)
-    if command == "chats show":
-        jid = rest[rest.index("--jid") + 1]
-        if jid.startswith("999"):
-            reply(error=NO_ROWS)
-        reply({"jid": jid, "name": CHAT_NAMES.get(jid, "Ada")})
-    if command in {"messages list", "messages search"}:
-        voice_notes = [
-            {**MESSAGE, "MsgID": f"VOICE{n}", "Text": "[Audio]", "DisplayText": "Sent audio", "MediaType": "audio"}
-            for n in range(config.voice_notes)
-        ]
-        reply(
-            {
-                "fts": True,
-                "messages": [MESSAGE, *voice_notes] if matches else None,
-                "page": {"has_more": matches, "next_cursor": "c1" if matches else None},
-                "source": {"last_sync_at": "2026-11-24T10:01:00Z", "scope": "local_archive"},
-            }
-        )
-    if command == "messages context":
-        if rest[rest.index("--id") + 1] not in {"MSG1", "MSG2"}:
-            reply(error=NO_ROWS)
-        reply([MESSAGE, {**MESSAGE, "MsgID": "MSG2", "Text": "Sure", "DisplayText": "Sure", "FromMe": True}])
-    if command == "contacts search":
-        reply([{"jid": MESSAGE["ChatJID"], "phone": "15551234567", "name": "Ada"}] if matches else None)
-    if command == "send text":
-        if read_only:
-            reply(error="read-only mode: command would intentionally modify WhatsApp or the local store")
-        to = config.send_to or rest[rest.index("--to") + 1]
-        reply({"sent": True, "to": to, "id": "SENT1"})
-    if command == "media download":
-        message_id = rest[rest.index("--id") + 1]
-        output = Path(rest[rest.index("--output") + 1])
-        if message_id.startswith("EXPIRED"):
-            reply(error="download failed with status code 410")
-        if message_id.startswith("ESCAPE"):
-            # A wacli that reports a file outside the folder it was given.
-            outside = output.parent / "escaped.jpg"
-            outside.write_bytes(JPEG)
-            reply({"path": str(outside), "bytes": len(JPEG), "media_type": "image", "mime_type": "image/jpeg"})
-        kind = next(
-            (MEDIA[prefix] for prefix in sorted(MEDIA, key=len, reverse=True) if message_id.startswith(prefix)), None
-        )
-        if kind is None:
-            reply(error="message has no downloadable media metadata (run `wacli sync` first)")
-        media_type, mime_type, name, content = kind
-        path = output / name.format(id=message_id)
-        path.write_bytes(content)
-        reply(
-            {
-                "chat": rest[rest.index("--chat") + 1],
-                "id": message_id,
-                "path": str(path),
-                "bytes": len(content),
-                "media_type": media_type,
-                "mime_type": mime_type,
-                "downloaded": True,
-                "read_only": read_only,
-                "recorded": False,
-            }
-        )
-    reply(error=f"fake wacli: unsupported command {rest!r}")
+    )
+
+
+def messages_context(call: Call) -> NoReturn:
+    if call.value("--id") not in {"MSG1", "MSG2"}:
+        reply(error=NO_ROWS)
+    reply([MESSAGE, {**MESSAGE, "MsgID": "MSG2", "Text": "Sure", "DisplayText": "Sure", "FromMe": True}])
+
+
+def contacts_search(call: Call) -> NoReturn:
+    reply([{"jid": MESSAGE["ChatJID"], "phone": "15551234567", "name": "Ada"}] if call.matches else None)
+
+
+def send_text(call: Call) -> NoReturn:
+    if call.read_only:
+        reply(error="read-only mode: command would intentionally modify WhatsApp or the local store")
+    reply({"sent": True, "to": call.config.send_to or call.value("--to"), "id": "SENT1"})
+
+
+def media_download(call: Call) -> NoReturn:
+    message_id = call.value("--id")
+    output = Path(call.value("--output"))
+    if message_id.startswith("EXPIRED"):
+        reply(error="download failed with status code 410")
+    if message_id.startswith("ESCAPE"):
+        # A wacli that reports a file outside the folder it was given.
+        outside = output.parent / "escaped.jpg"
+        outside.write_bytes(JPEG)
+        reply({"path": str(outside), "bytes": len(JPEG), "media_type": "image", "mime_type": "image/jpeg"})
+    kind = next(
+        (MEDIA[prefix] for prefix in sorted(MEDIA, key=len, reverse=True) if message_id.startswith(prefix)), None
+    )
+    if kind is None:
+        reply(error="message has no downloadable media metadata (run `wacli sync` first)")
+    media_type, mime_type, name, content = kind
+    path = output / name.format(id=message_id)
+    path.write_bytes(content)
+    reply(
+        {
+            "chat": call.value("--chat"),
+            "id": message_id,
+            "path": str(path),
+            "bytes": len(content),
+            "media_type": media_type,
+            "mime_type": mime_type,
+            "downloaded": True,
+            "read_only": call.read_only,
+            "recorded": False,
+        }
+    )
+
+
+COMMANDS: dict[str, Callable[[Call], NoReturn]] = {
+    "doctor": doctor,
+    "sync": sync,
+    "chats list": chats_list,
+    "chats show": chats_show,
+    "messages list": messages_page,
+    "messages search": messages_page,
+    "messages context": messages_context,
+    "contacts search": contacts_search,
+    "send text": send_text,
+    "media download": media_download,
+}
+
+
+def fail_as_configured(call: Call) -> None:
+    """Exit with the error the test set for this command, if it set one."""
+    failing, _, error = call.config.fail.partition(": ")
+    if not error or not " ".join(call.words).startswith(failing):
+        return
+    if "--events" in call.argv:
+        emit("error", message=error)
+        sys.exit(1)
+    print("warning: 5 sends in the last minute", file=sys.stderr)
+    reply(error=error)
+
+
+def main() -> None:
+    call = Call(sys.argv[1:], FakeWacliConfig.from_environment())
+    if call.config.log:
+        with open(call.config.log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(call.argv) + "\n")
+    fail_as_configured(call)
+    words = call.words
+    command = COMMANDS.get(" ".join(words[:2])) or COMMANDS.get(" ".join(words[:1]))
+    if command is None:
+        reply(error=f"fake wacli: unsupported command {words!r}")
+    command(call)
 
 
 if __name__ == "__main__":

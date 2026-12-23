@@ -108,7 +108,7 @@ async def test_another_sessions_sync_is_used(
     assert syncs(calls()) == []
 
 
-async def test_a_sync_can_be_turned_off(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:
+async def test_a_sync_can_be_turned_off(calls: Calls) -> None:
     async with Client(make_server(sync=False)) as client:
         payload = await call(client, "list_messages", chat=JID)
         status = await call(client, "whatsapp_status")

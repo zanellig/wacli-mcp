@@ -91,11 +91,16 @@ def test_whisper_falls_back_to_cpu_only_for_gpu_failures(
     created: list[str] = []
 
     class FakeModel:
-        def __init__(self, name: str, device: str, compute_type: str) -> None:
+        def __init__(self, _name: str, device: str, compute_type: str) -> None:
             self.device = device
             created.append(f"{device}/{compute_type}")
 
-        def transcribe(self, audio: Any, language: str | None, vad_filter: bool) -> Any:
+        def transcribe(
+            self,
+            _audio: Any,
+            language: str | None,  # noqa: ARG002  # passed by name to WhisperModel.transcribe
+            vad_filter: bool,  # noqa: ARG002  # passed by name to WhisperModel.transcribe
+        ) -> Any:
             if self.device == "cuda":
                 raise RuntimeError(error)
             return iter([SimpleNamespace(text=" hola ")]), SimpleNamespace(language="es", duration=3.04)
@@ -107,7 +112,7 @@ def test_whisper_falls_back_to_cpu_only_for_gpu_failures(
         "import_module",
         lambda name, *a: fake_module if name == "faster_whisper" else real_import(name, *a),
     )
-    monkeypatch.setattr(transcription, "decode_audio", lambda path: [0.0] * 160)
+    monkeypatch.setattr(transcription, "decode_audio", lambda _path: [0.0] * 160)
     monkeypatch.setattr(transcription, "_cuda_device_count", lambda: 1)
     monkeypatch.setattr(transcription, "_expose_cuda_libraries", lambda: None)
 
