@@ -14,7 +14,7 @@ import anyio.to_thread
 import pytest
 from mcp.client import Client
 
-from wacli_mcp.media import MediaError, MediaLibrary, extension_for
+from wacli_mcp.media import MediaError, MediaFile, MediaLibrary, extension_for
 from wacli_mcp.settings import Settings
 from wacli_mcp.transcription import INSTALL_HINT, Transcript
 from wacli_mcp.wacli import Wacli
@@ -245,6 +245,12 @@ def library_with(transcriber: FakeTranscriber) -> MediaLibrary:
     return MediaLibrary(settings, Wacli(settings, command=(sys.executable, str(FAKE_WACLI))), transcriber)
 
 
+async def transcribed(library: MediaLibrary, media: MediaFile) -> str:
+    transcript = await library.transcribe(media)
+    assert isinstance(transcript, Transcript)
+    return transcript.text
+
+
 def transcription_threads() -> int:
     return sum(thread.name == "wacli-mcp-transcribe" for thread in threading.enumerate())
 
@@ -254,7 +260,7 @@ async def test_retries_join_the_transcription_already_running() -> None:
     transcriber = Blocking()
     library = library_with(transcriber)
     media = await library.fetch(await library.wacli.store_dir(), JID, "VOICE1")
-    results: list[Transcript] = []
+    results: list[str] = []
 
     async with anyio.create_task_group() as tg:
         for _ in range(5):
@@ -264,13 +270,13 @@ async def test_retries_join_the_transcription_already_running() -> None:
         assert transcription_threads() == 1
 
         async def retry() -> None:
-            results.append(await library.transcribe(media))
+            results.append(await transcribed(library, media))
 
         tg.start_soon(retry)
         await anyio.sleep(0.1)
         transcriber.release.set()
 
-    assert [r.text for r in results] == ["done"]
+    assert results == ["done"]
     assert len(transcriber.calls) == 1
     assert library.transcript_path(media).is_file()
 
@@ -286,7 +292,7 @@ async def test_too_many_running_transcriptions_is_an_error(monkeypatch: pytest.M
     with pytest.raises(MediaError, match="already running"):
         await library.transcribe(second)
     transcriber.release.set()
-    assert (await library.transcribe(first)).text == "done"
+    assert await transcribed(library, first) == "done"
 
 
 async def test_failed_thread_start_releases_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,7 +306,7 @@ async def test_failed_thread_start_releases_the_job(monkeypatch: pytest.MonkeyPa
         patch.setattr(threading.Thread, "start", refuse)
         with pytest.raises(MediaError, match="could not start transcribing"):
             await library.transcribe(media)
-    assert (await library.transcribe(media)).text == "words from VOICE1"
+    assert await transcribed(library, media) == "words from VOICE1"
 
 
 # Status
