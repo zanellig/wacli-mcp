@@ -2,6 +2,7 @@
 
 Output shapes follow wacli v0.26.1: `messages list` and `messages search` return a page
 object, `messages context` returns a bare list. A failure's envelope goes to stderr and stdout stays empty.
+`sync --follow --events` prints one JSON event per line on stderr and runs until it is stopped.
 
 Tests configure it through `FAKE_WACLI_*` environment variables; see `FakeWacliConfig`.
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +39,12 @@ class FakeWacliConfig:
     voice_notes: int = 0
     # The account `doctor` reports when no `--account` is given.
     default_account: str = "default"
+    # The events `sync` prints before it waits to be stopped. After "logged_out" it exits instead, as wacli does.
+    sync_events: tuple[str, ...] = ("connected", "offline_sync_completed")
+    # `doctor` reports that another process holds this store, which has a LOCK file.
+    locked_store: Path | None = None
+    # When `doctor` says the store last caught up.
+    last_sync_at: str = "2026-11-24T10:01:00Z"
 
     @classmethod
     def from_environment(cls) -> FakeWacliConfig:
@@ -48,6 +56,7 @@ class FakeWacliConfig:
             return environment.get(f"FAKE_WACLI_{name}") or None
 
         log = get("LOG")
+        locked_store = get("LOCKED_STORE")
         return cls(
             log=Path(log) if log else None,
             fail=get("FAIL") or "",
@@ -56,6 +65,9 @@ class FakeWacliConfig:
             huge=int(get("HUGE") or 0),
             voice_notes=int(get("VOICE_NOTES") or 0),
             default_account=get("DEFAULT_ACCOUNT") or "default",
+            sync_events=tuple((get("SYNC_EVENTS") or ",".join(cls.sync_events)).split(",")),
+            locked_store=Path(locked_store) if locked_store else None,
+            last_sync_at=get("LAST_SYNC_AT") or cls.last_sync_at,
         )
 
 
@@ -168,12 +180,26 @@ def doctor(call: Call) -> NoReturn:
     # Each named account gets its own store, as in wacli.
     account = call.value("--account") if "--account" in call.argv else call.config.default_account
     store = call.value("--store") if "--store" in call.argv else f"/fake/stores/{account}"
-    report = {"authenticated": True, "connected": False, "store_dir": store}
+    report = {
+        "authenticated": True,
+        "connected": False,
+        "store_dir": str(call.config.locked_store or store),
+        "lock_held": call.config.locked_store is not None,
+        "store": {"messages": 1, "last_sync_at": call.config.last_sync_at},
+    }
     reply({**report, "store_error": call.config.store_error} if call.config.store_error else report)
 
 
-def sync(_call: Call) -> NoReturn:
-    reply({"messages_synced": 0})
+def emit(event: str, **data: object) -> None:
+    print(json.dumps({"event": event, "data": data, "ts": 0}), file=sys.stderr, flush=True)
+
+
+def sync(call: Call) -> NoReturn:
+    for event in call.config.sync_events:
+        emit(event)
+    if "logged_out" not in call.config.sync_events:
+        time.sleep(600)
+    sys.exit(0)
 
 
 def chats_list(call: Call) -> NoReturn:
@@ -272,9 +298,10 @@ def fail_as_configured(call: Call) -> None:
     failing, _, error = call.config.fail.partition(": ")
     if not error or not " ".join(call.words).startswith(failing):
         return
-    if failing == "sync":
-        # wacli does not end its progress line, so the envelope follows on the same line.
-        print("Connected.\n\rSynced 25 messages...", end="", file=sys.stderr)
+    if "--events" in call.argv:
+        emit("error", message=error)
+        sys.exit(1)
+    print("warning: 5 sends in the last minute", file=sys.stderr)
     reply(error=error)
 
 

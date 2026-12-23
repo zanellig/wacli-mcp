@@ -10,11 +10,11 @@ import json
 import os
 import subprocess
 import sys
-import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import anyio
 from anyio.abc import ByteReceiveStream, Process
@@ -27,15 +27,15 @@ _DEFAULT_MAX_STDOUT_BYTES = 32 * 1024 * 1024
 # Keeps wacli from opening a console window per call when the server runs under a GUI client.
 _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
-
-@dataclass
-class SyncState:
-    """Outcome of the most recent pre-read sync attempt."""
-
-    attempted_at: float | None = None
-    ok: bool = False
-    locked_by_other: bool = False
-    error: str | None = None
+_UNTIL_STDIN_CLOSES = Path(__file__).with_name("until_stdin_closes.py")
+# Longer than the wrapper's own grace period, so it can finish stopping wacli.
+_STOP_SECONDS = 5
+# The events of `wacli sync --follow` after which its store has, or may no longer have, every message.
+_CAUGHT_UP = "offline_sync_completed"
+_CONNECTION_LOST = frozenset({"disconnected", "stream_replaced", "stale"})
+# How long a send waits for a store that another wacli process holds without taking sends, and how often it tries.
+_LOCKED_SEND_SECONDS = 15
+_LOCK_RETRY_SECONDS = 1
 
 
 @dataclass(frozen=True)
@@ -96,12 +96,28 @@ def inner_timeout(outer: float) -> float:
 
 
 def _failure_envelope(stderr: str) -> str:
-    """The JSON envelope a failed command prints last on stderr, or all of `stderr` if it has none.
-
-    Warnings and sync progress come first, and wacli does not end its progress line.
-    """
+    """The JSON envelope a failed command prints on stderr, after any warnings, or all of `stderr` if it has none."""
     _, start, rest = stderr.rpartition('{"success":')
     return start + rest
+
+
+def _event(line: str) -> tuple[str, dict[str, Any]]:
+    """The name and data of one line that `--events` printed. The name is empty for any other output."""
+    try:
+        event = json.loads(line)
+        return event["event"], event.get("data") or {}
+    except (ValueError, TypeError, KeyError):
+        return "", {}
+
+
+async def _lines(stream: ByteReceiveStream) -> AsyncIterator[str]:
+    pending = b""
+    async for chunk in stream:
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            yield line.decode("utf-8", errors="replace")
+    if pending:
+        yield pending.decode("utf-8", errors="replace")
 
 
 def _object(data: Any) -> dict[str, Any]:
@@ -168,8 +184,7 @@ def _real_store_path(store: str) -> str:
 class Wacli:
     """Runs wacli commands, without a shell. A method raises `WacliError` when its command fails.
 
-    Reads of chats, messages and contacts first pull new messages when the store may be stale;
-    `sync_state` says how that went.
+    Reads return what the store has. `follow` is what brings new messages into it.
 
     `command` is the argv prefix used to start wacli, for example `["wacli"]`.
     Tests replace it with a fake executable.
@@ -178,10 +193,8 @@ class Wacli:
     settings: Settings
     command: Sequence[str] = ()
     max_stdout_bytes: int = _DEFAULT_MAX_STDOUT_BYTES
-    sync_state: SyncState = field(default_factory=SyncState)
-    # Serializes commands that take wacli's store lock (sync and send), so this
-    # server never races itself for the lock.
-    _write_lock: anyio.Lock = field(default_factory=anyio.Lock)
+    # Sends go out in the order they were asked for.
+    _send_lock: anyio.Lock = field(default_factory=anyio.Lock)
 
     def __post_init__(self) -> None:
         if not self.command:
@@ -209,17 +222,78 @@ class Wacli:
             raise WacliError("wacli did not report its store folder")
         return _real_store_path(store)
 
+    async def follow(self, on_current: Callable[[bool], None]) -> NoReturn:
+        """Receive messages into the store as they arrive, until cancelled. It returns only by raising.
+
+        Calls `on_current(True)` once the store has every message WhatsApp held for it, and
+        `on_current(False)` when the connection drops and it may fall behind. wacli reconnects by itself.
+
+        One process at a time can do this for a store; for a second one the error has `store_locked` set.
+        Meanwhile wacli hands every send, from any process, to the one that follows.
+        """
+        args = ["sync", "--follow", "--events", "--presence-mode", "quiet", "--stale-threshold", "1m"]
+        # `--timeout` does not apply to sync.
+        wacli = [*self.command, *self._global_args(read_only=False, timeout=None, store=None), *args]
+        failure = output = ""
+        try:
+            process = await anyio.open_process(
+                [sys.executable, "-I", str(_UNTIL_STDIN_CLOSES), *wacli],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                creationflags=_CREATION_FLAGS,
+            )
+        except OSError as exc:
+            raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}") from exc
+        async with process:
+            assert process.stdin is not None and process.stderr is not None
+            try:
+                async for line in _lines(process.stderr):
+                    name, data = _event(line)
+                    if name == _CAUGHT_UP:
+                        on_current(True)
+                    elif name in _CONNECTION_LOST:
+                        on_current(False)
+                    elif name == "error":
+                        failure = str(data.get("message"))
+                    elif name == "logged_out":
+                        # wacli reports this as a success and exits.
+                        failure = "WhatsApp session was revoked"
+                    elif not name:
+                        output = f"{output}{line}\n"[-_STDERR_TAIL_BYTES:]
+                returncode = await process.wait()
+            finally:
+                # Leaving the block kills only the wrapper, so let it stop wacli first.
+                with anyio.move_on_after(_STOP_SECONDS, shield=True):
+                    await process.stdin.aclose()
+                    await process.wait()
+        raise explain("sync", failure or f"wacli exited with code {returncode}: {output.strip() or 'no output'}")
+
+    async def synced_by_another_process(self) -> bool | None:
+        """Whether the wacli process that holds the store has caught up with WhatsApp. `None` if no process holds it."""
+        report = await self.doctor()
+        if not report.get("lock_held"):
+            return None
+        last_sync = _object(report.get("store") or {}).get("last_sync_at")
+        if not last_sync:
+            return False
+        try:
+            # wacli writes this file when it takes the lock, and records a sync in whole seconds.
+            locked_at = int(Path(report["store_dir"], "LOCK").stat().st_mtime)
+        except OSError:
+            return False
+        return datetime.fromisoformat(last_sync).timestamp() >= locked_at
+
     async def list_chats(self, *, query: str | None, unread_only: bool, limit: int) -> list[dict[str, Any]]:
         """Chats as wacli describes them, most recently active first."""
         args = ["chats", "list", "--limit", str(limit), *_option("--query", query)]
         if unread_only:
             args.append("--unread")
-        return _objects(await self._read(args))
+        return _objects(await self._run(args))
 
     async def search_contacts(self, query: str, *, limit: int) -> list[dict[str, Any]]:
         """Contacts as wacli describes them."""
         # `--` keeps a query that starts with "-" from being read as a flag.
-        return _objects(await self._read(["contacts", "search", "--limit", str(limit), "--", query]))
+        return _objects(await self._run(["contacts", "search", "--limit", str(limit), "--", query]))
 
     async def list_messages(
         self,
@@ -236,7 +310,7 @@ class Wacli:
         args += [*_option("--before", before), *_option("--after", after)]
         if from_them_only:
             args.append("--from-them")
-        return _message_page(await self._read(args, store=store))
+        return _message_page(await self._run(args, store=store))
 
     async def search_messages(
         self, query: str, *, chat: str | None, sender: str | None, after: str | None, before: str | None, limit: int
@@ -244,14 +318,14 @@ class Wacli:
         """Messages whose text matches `query`, in one chat or in all of them."""
         args = ["messages", "search", "--limit", str(limit), *_option("--chat", chat), *_option("--from", sender)]
         args += [*_option("--after", after), *_option("--before", before), "--", query]
-        return _message_page(await self._read(args))
+        return _message_page(await self._run(args))
 
     async def message_context(self, chat: str, message_id: str, *, before: int, after: int) -> MessagePage:
         """One message with up to `before` messages before it and `after` messages after it."""
         args = ["messages", "context", "--chat", chat, "--id", message_id]
         args += ["--before", str(before), "--after", str(after)]
         # Unlike the other two, this command prints a bare list.
-        return MessagePage([_message(raw) for raw in _objects(await self._read(args))])
+        return MessagePage([_message(raw) for raw in _objects(await self._run(args))])
 
     async def chat_name(self, chat_jid: str) -> str | None:
         """The chat's name, empty if it has none, or `None` when wacli can't show this chat, for any reason."""
@@ -266,10 +340,21 @@ class Wacli:
         args = ["send", "text", "--to", chat_jid, "--message", text, *_option("--reply-to", reply_to_message_id)]
         if not self.settings.link_previews:
             args.append("--no-preview")
-        async with self._write_lock:
-            report = await self._run(args, read_only=False)
+        async with self._send_lock:
+            report = await self._send(args)
         # The message is out by now, so a report in an unexpected form must not become an error.
         return SentMessage(delivered_to=report.get("to") if isinstance(report, dict) else None, report=report)
+
+    async def _send(self, args: Sequence[str]) -> Any:
+        """Run a send, again for as long as the store is locked: a sync that is starting takes sends in a moment."""
+        give_up_at = anyio.current_time() + _LOCKED_SEND_SECONDS
+        while True:
+            try:
+                return await self._run(args, read_only=False)
+            except WacliError as exc:
+                if not exc.store_locked or anyio.current_time() >= give_up_at:
+                    raise
+            await anyio.sleep(_LOCK_RETRY_SECONDS)
 
     async def download_media(self, chat_jid: str, message_id: str, *, folder: Path, store: str) -> DownloadedMedia:
         """Save one message's attachment in `folder`. The error says why when there is nothing to download."""
@@ -300,15 +385,7 @@ class Wacli:
                 args += ["--store", self.settings.store]
         return args
 
-    async def _run(
-        self,
-        args: Sequence[str],
-        *,
-        read_only: bool = True,
-        timeout: float | None = None,
-        pass_timeout: bool = True,
-        store: str | None = None,
-    ) -> Any:
+    async def _run(self, args: Sequence[str], *, read_only: bool = True, store: str | None = None) -> Any:
         """Run `wacli <global flags> <args>` and return the envelope's `data`.
 
         `store` pins the command to one store folder, instead of the account and store settings.
@@ -316,11 +393,12 @@ class Wacli:
         Raises:
             WacliError: on a timeout, oversized or non-JSON output, or `success: false`.
         """
-        limit = timeout if timeout is not None else self.settings.command_timeout_seconds
-        global_args = self._global_args(
-            read_only=read_only, timeout=inner_timeout(limit) if pass_timeout else None, store=store
-        )
-        argv = [*self.command, *global_args, *args]
+        limit = self.settings.command_timeout_seconds
+        argv = [
+            *self.command,
+            *self._global_args(read_only=read_only, timeout=inner_timeout(limit), store=store),
+            *args,
+        ]
         returncode, stdout_bytes, stderr_bytes = await self._execute(argv, limit)
 
         stdout = stdout_bytes.decode("utf-8", errors="replace").strip()
@@ -387,47 +465,3 @@ class Wacli:
                 f"wacli printed more than {self.max_stdout_bytes} bytes; narrow the query or lower `limit`"
             )
         return returncode, bytes(stdout), bytes(stderr_tail)
-
-    async def _read(self, args: Sequence[str], *, store: str | None = None) -> Any:
-        await self._refresh()
-        return await self._run(args, store=store)
-
-    async def _refresh(self) -> None:
-        """Pull new messages with a short one-shot sync, at most once per `sync_max_age_seconds`.
-
-        Failures are recorded in `sync_state`, not raised. When another wacli process owns the store
-        (usually `wacli sync --follow`), the one-shot sync cannot run; that process keeps
-        the store current instead.
-        """
-        settings = self.settings
-        state = self.sync_state
-        if settings.read_only or not settings.sync_before_read:
-            return
-        if state.attempted_at is not None and time.monotonic() - state.attempted_at < settings.sync_max_age_seconds:
-            return
-        async with self._write_lock:
-            # Another caller may have synced while this one waited for the lock.
-            if state.attempted_at is not None and time.monotonic() - state.attempted_at < settings.sync_max_age_seconds:
-                return
-            try:
-                await self._run(
-                    [
-                        "sync",
-                        "--once",
-                        "--idle-exit",
-                        f"{settings.sync_idle_exit_seconds:g}s",
-                        "--presence-mode",
-                        "quiet",
-                    ],
-                    read_only=False,
-                    timeout=settings.sync_timeout_seconds,
-                    # `--timeout` does not apply to sync; --idle-exit and our deadline bound it.
-                    pass_timeout=False,
-                )
-            except WacliError as exc:
-                state.ok = False
-                state.locked_by_other = exc.store_locked
-                state.error = None if exc.store_locked else str(exc)
-            else:
-                state.ok, state.locked_by_other, state.error = True, False, None
-            state.attempted_at = time.monotonic()

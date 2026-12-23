@@ -6,8 +6,16 @@ Every release has a page with these notes on the [releases page](https://github.
 
 ## [Unreleased]
 
+### Changed
+
+- New messages reach wacli's local copy as they arrive. While a session is open, the server runs `wacli sync --follow` in the background, one for all sessions, and stops it when the last one closes. Until now it ran a short sync before a read, at most once a minute.
+- `WACLI_MCP_SYNC` turns the sync on or off. The old name, `WACLI_MCP_SYNC_BEFORE_READ`, still works. `WACLI_MCP_SYNC_MAX_AGE_SECONDS`, `WACLI_MCP_SYNC_IDLE_EXIT_SECONDS` and `WACLI_MCP_SYNC_TIMEOUT_SECONDS` have no effect any more.
+- `whatsapp_status` reports the sync under `sync`, instead of `syncs_before_reads` and `last_pre_read_sync`.
+
 ### Fixed
 
+- A read no longer takes 45 seconds when many messages are waiting, and those messages arrive. The sync before a read was stopped after 45 seconds, and the next one had to continue from there, so a store that was weeks behind stayed behind. `search_contacts` no longer waits for messages at all.
+- `send_text` waits up to 15 seconds for a store that another wacli command has locked, instead of failing at once.
 - `list_messages` and `search_messages` return an empty `messages` list when nothing matches. They returned `null` with wacli's internal paging fields. `list_chats` and `search_contacts` return an empty list instead of `null`.
 - When a wacli command fails, the error says what went wrong and what to do about it. It was the exit code followed by wacli's raw JSON. For example, `get_message_context` with an unknown id says "No message with this id in this chat" instead of "sql: no rows in result set".
 - `send_text` says "Nothing was sent" when wacli failed before it could send. It said the outcome may be unknown after every failure.

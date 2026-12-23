@@ -96,9 +96,9 @@ exhaustive = true
 layers = [
     "server",
     "attachments : confirmation",
-    "media : transcription_service",
+    "media : store_sync : transcription_service",
     "wacli : transcription",
-    "settings : wacli_errors : _version",
+    "settings : wacli_errors : until_stdin_closes : _version",
 ]
 
 [tool.basedpyright]

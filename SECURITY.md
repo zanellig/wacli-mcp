@@ -22,7 +22,7 @@ In scope:
 - Argument injection into the wacli command line.
 - Another user on the same computer getting the shared transcription service to transcribe a file, or reading its results.
 - `get_media` writing a file outside its media folder, or returning a file from another chat or message than the one requested.
-- Read tools that send messages, mark messages read, or change account or chat state. The pre-read sync updates the local copy and can send delivery receipts, as any linked device does; with `WACLI_MCP_READ_ONLY=true` it does not run at all.
+- Read tools that send messages, mark messages read, or change account or chat state. The background sync updates the local copy and can send delivery receipts, as any linked device does; with `WACLI_MCP_READ_ONLY=true` it does not run at all.
 
 Out of scope, because the server can't control them:
 

@@ -28,7 +28,9 @@ Claude Code / Codex  --stdio-->  wacli-mcp  --runs-->  wacli  --linked device-->
 ```
 
 - wacli keeps a local SQLite copy of your messages (in `~/.wacli` on Windows and macOS, `~/.local/state/wacli` on Linux; `wacli doctor` shows the active one). Reads come from that copy.
-- Before a read, wacli-mcp runs a short `wacli sync --once` to pick up new messages, at most once a minute. The sync connects as your linked device and updates the local copy, like any linked device coming online: it can send delivery receipts (two grey ticks), never read receipts. If you run `wacli sync --follow` yourself, that process keeps the copy current and the per-read sync is skipped.
+- While an agent session is open, wacli-mcp runs `wacli sync --follow` in the background, so new messages reach that copy as they arrive. One session does this for all of them, and another takes over when it closes. If you run `wacli sync --follow` yourself, wacli-mcp uses that instead.
+- The sync connects as your linked device, like WhatsApp Web in an open tab. It can send delivery receipts (two grey ticks), never read receipts, and it doesn't show you as online.
+- When a session starts, the sync first receives what arrived while none was open. That takes about two seconds, or several minutes after weeks away. A read of messages waits up to 10 seconds for it. After that the read returns what is there, with a `sync_warning` that recent messages may be missing.
 - `get_media` downloads photos, voice notes, videos and documents into a cache folder and returns their paths. It can transcribe voice notes and videos on your computer with [faster-whisper](https://github.com/SYSTRAN/faster-whisper); see [Attachments and voice notes](#attachments-and-voice-notes).
 - `send_text` sends to a chat JID or a phone number. By default your agent and its client decide when to send, as with any other tool. You can make the server ask you itself before every send instead; see [Sending](#sending).
 - The server talks to the agent over stdio only. It opens no network port. The shared transcription service talks to wacli-mcp sessions over a local named pipe (Windows) or Unix socket, authenticated with a key only your user can read.
@@ -120,7 +122,7 @@ Codex starts MCP servers with a filtered environment. To pass a `WACLI_MCP_*` se
 
 | Tool | What it does |
 | --- | --- |
-| `whatsapp_status` | Checks that wacli is installed, paired, and has a readable store. |
+| `whatsapp_status` | Checks that wacli is installed, paired, and has a readable store, and whether that store is current. |
 | `list_chats` | Chats by recent activity, with JIDs and unread counts. Filters: `query`, `unread_only`. |
 | `list_messages` | A chat's messages, newest first. Filters: `before`, `after`, `from_them_only`. `transcribe_audio` adds voice-note transcripts. |
 | `search_messages` | Full-text search, optionally within one chat or from one sender. |
@@ -227,15 +229,12 @@ All settings are environment variables.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `WACLI_MCP_SEND_CONFIRMATION` | `client` | Who confirms a send: `client` or `server`. See [Who confirms a send](#who-confirms-a-send). |
-| `WACLI_MCP_READ_ONLY` | `false` | Hide `send_text` and skip the per-read sync, so no tool connects to WhatsApp as your linked device or writes wacli's local copy. `get_media` still downloads attachments from WhatsApp's media servers. Run `wacli sync --follow` separately to keep reads current. |
+| `WACLI_MCP_READ_ONLY` | `false` | Hide `send_text` and turn off the sync, so no tool connects to WhatsApp as your linked device or writes wacli's local copy. `get_media` still downloads attachments from WhatsApp's media servers. Run `wacli sync --follow` separately to keep reads current. |
 | `WACLI_MCP_WACLI_PATH` | `wacli` | Path to the wacli executable. |
-| `WACLI_MCP_ACCOUNT` | unset | wacli named account (`--account`). |
+| `WACLI_MCP_ACCOUNT` | unset | wacli named account (`--account`). Without it, the sync stays on the account that was wacli's default when it started. |
 | `WACLI_MCP_STORE` | unset | wacli store directory (`--store`). |
 | `WACLI_MCP_LINK_PREVIEWS` | `false` | Let wacli fetch link previews for URLs in sent messages. |
-| `WACLI_MCP_SYNC_BEFORE_READ` | `true` | Run `wacli sync --once` before reads when the store may be stale. |
-| `WACLI_MCP_SYNC_MAX_AGE_SECONDS` | `60` | Minimum time between those syncs. |
-| `WACLI_MCP_SYNC_IDLE_EXIT_SECONDS` | `4` | How long a sync waits for new events before it stops. |
-| `WACLI_MCP_SYNC_TIMEOUT_SECONDS` | `45` | Upper bound for one sync. |
+| `WACLI_MCP_SYNC` | `true` | Keep the local copy current with `wacli sync --follow` while a session is open. With `false`, reads return what the last sync left there. |
 | `WACLI_MCP_COMMAND_TIMEOUT_SECONDS` | `60` | Upper bound for any other wacli command. wacli gets a slightly shorter `--timeout`, so a send queued behind `wacli sync --follow` can't go out after wacli-mcp has reported a timeout. |
 | `WACLI_MCP_MAX_OUTPUT_CHARS` | `60000` | Truncate longer tool results. |
 | `WACLI_MCP_MEDIA_DIR` | user cache folder | Where `get_media` saves attachments and transcripts. See [Attachments and voice notes](#attachments-and-voice-notes). |

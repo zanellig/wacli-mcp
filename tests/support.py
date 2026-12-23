@@ -25,9 +25,10 @@ Calls = Callable[[], list[list[str]]]
 def make_server(
     *, max_stdout_bytes: int | None = None, transcriber: Transcriber | None = None, **overrides: Any
 ) -> MCPServer:
+    """A server on the fake wacli. It doesn't sync unless given `sync=True`."""
     from wacli_mcp.server import build_server
 
-    settings = Settings(**overrides)
+    settings = Settings(**{"sync": False, **overrides})
     wacli = Wacli(settings, command=(sys.executable, str(FAKE_WACLI)))
     if max_stdout_bytes is not None:
         wacli.max_stdout_bytes = max_stdout_bytes
@@ -53,7 +54,7 @@ def downloads(log: list[list[str]]) -> list[list[str]]:
 
 async def get_media(ids: list[str], *, transcriber: Transcriber | None = None, **arguments: Any) -> CallToolResult:
     """Call get_media on a fresh server for the test chat."""
-    async with Client(make_server(sync_before_read=False, transcriber=transcriber)) as client:
+    async with Client(make_server(transcriber=transcriber)) as client:
         return await client.call_tool("get_media", {"chat": JID, "message_ids": ids, **arguments})
 
 

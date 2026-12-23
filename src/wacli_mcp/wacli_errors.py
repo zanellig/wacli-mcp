@@ -69,7 +69,7 @@ _MEANINGS = (
     ),
     # The connection
     _Meaning(
-        r'failed to dial whatsapp web websocket|Get "https://',
+        r'failed to dial whatsapp web websocket|Get "https://|could not reconnect after ',
         "wacli could not reach WhatsApp's servers. Check this computer's internet connection.",
         nothing_sent=True,
     ),
@@ -108,6 +108,11 @@ _MEANINGS = (
         "`wacli media download --chat <chat> --id <message id> --retry-on-phone`.",
     ),
     # Sends
+    _Meaning(
+        r"(?:request timed out in the send queue|request deadline passed) before dispatch",
+        "wacli was still busy with earlier sends and did not get to this one.",
+        nothing_sent=True,
+    ),
     _Meaning(
         r"recipient is not on WhatsApp",
         "This phone number is not on WhatsApp.",
