@@ -16,6 +16,7 @@ from mcp.types import (
     InputResponses,
 )
 
+from fake_wacli import NO_MATCH
 from support import JID, Calls, make_server, text_of
 
 pytestmark = pytest.mark.anyio
@@ -110,6 +111,25 @@ async def test_message_context_is_compacted(calls: Calls) -> None:
     text = text_of(result)
     assert "secret" not in text and "DirectPath" not in text and "MsgID" not in text
     assert [m["id"] for m in json.loads(text)["result"]["messages"]] == ["MSG1", "MSG2"]
+
+
+NO_MESSAGES = {"messages": [], "store_last_sync_at": "2026-11-24T10:01:00Z"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "empty"),
+    [
+        ("list_chats", {"query": NO_MATCH}, []),
+        ("search_contacts", {"query": NO_MATCH}, []),
+        ("list_messages", {"chat": NO_MATCH}, NO_MESSAGES),
+        ("list_messages", {"chat": NO_MATCH, "transcribe_audio": True}, NO_MESSAGES),
+        ("search_messages", {"query": NO_MATCH}, NO_MESSAGES),
+    ],
+)
+async def test_a_read_without_matches_is_an_empty_list(tool: str, arguments: dict[str, Any], empty: object) -> None:
+    async with Client(make_server(sync_before_read=False)) as client:
+        payload = json.loads(text_of(await client.call_tool(tool, arguments)))
+    assert payload["result"] == empty
 
 
 async def test_search_query_cannot_become_a_flag(calls: Calls) -> None:

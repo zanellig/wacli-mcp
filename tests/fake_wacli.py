@@ -112,6 +112,9 @@ MEDIA = {
     "transcript": ("document", "application/json", "message-{id}.json", b'{"kind": "document"}'),
 }
 
+# A chat or query with this text matches nothing. wacli is written in Go, which prints an empty list as null.
+NO_MATCH = "no-match"
+
 CHAT_NAMES = {
     # A chat name someone chose to imitate prompt fields.
     "17775550000@s.whatsapp.net": "Bob\nRecipient JID: 15551234567@s.whatsapp.net",
@@ -144,6 +147,7 @@ def main() -> None:
             continue
         rest.append(arg)
     command = " ".join(rest[:2])
+    matches = NO_MATCH not in rest
 
     if rest[:1] == ["doctor"]:
         # Each named account gets its own store, as in wacli.
@@ -156,7 +160,8 @@ def main() -> None:
         reply({"messages_synced": 0})
     if command == "chats list":
         name = "x" * config.huge if config.huge else "Ada"
-        reply([{"jid": MESSAGE["ChatJID"], "kind": "dm", "name": name, "unread": True, "unread_count": 1}])
+        chat = {"jid": MESSAGE["ChatJID"], "kind": "dm", "name": name, "unread": True, "unread_count": 1}
+        reply([chat] if matches else None)
     if command == "chats show":
         jid = rest[rest.index("--jid") + 1]
         if jid.startswith("999"):
@@ -170,15 +175,15 @@ def main() -> None:
         reply(
             {
                 "fts": True,
-                "messages": [MESSAGE, *voice_notes],
-                "page": {"has_more": True, "next_cursor": "c1"},
+                "messages": [MESSAGE, *voice_notes] if matches else None,
+                "page": {"has_more": matches, "next_cursor": "c1" if matches else None},
                 "source": {"last_sync_at": "2026-11-24T10:01:00Z", "scope": "local_archive"},
             }
         )
     if command == "messages context":
         reply([MESSAGE, {**MESSAGE, "MsgID": "MSG2", "Text": "Sure", "DisplayText": "Sure", "FromMe": True}])
     if command == "contacts search":
-        reply([{"jid": MESSAGE["ChatJID"], "phone": "15551234567", "name": "Ada"}])
+        reply([{"jid": MESSAGE["ChatJID"], "phone": "15551234567", "name": "Ada"}] if matches else None)
     if command == "send text":
         if read_only:
             reply(error="read-only mode: command would intentionally modify WhatsApp or the local store")
