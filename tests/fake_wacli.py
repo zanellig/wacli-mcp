@@ -1,7 +1,7 @@
 """Stand-in for the wacli executable. Logs each call and prints canned JSON envelopes.
 
 Output shapes follow wacli v0.26.1: `messages list` and `messages search` return a page
-object, `messages context` returns a bare list.
+object, `messages context` returns a bare list. A failure's envelope goes to stderr and stdout stays empty.
 
 Tests configure it through `FAKE_WACLI_*` environment variables; see `FakeWacliConfig`.
 
@@ -122,7 +122,8 @@ CHAT_NAMES = {
 
 
 def reply(data: object = None, error: str | None = None) -> NoReturn:
-    print(json.dumps({"success": error is None, "data": data, "error": error}))
+    envelope = json.dumps({"success": error is None, "data": data, "error": error})
+    print(envelope, file=sys.stdout if error is None else sys.stderr)
     sys.exit(0 if error is None else 1)
 
 
@@ -156,6 +157,8 @@ def main() -> None:
         reply({"authenticated": True, "connected": False, "store_dir": store})
     if rest[:1] == ["sync"]:
         if config.sync_error:
+            # wacli does not end its progress line, so the envelope follows on the same line.
+            print("Connected.\n\rSynced 25 messages...", end="", file=sys.stderr)
             reply(error=config.sync_error)
         reply({"messages_synced": 0})
     if command == "chats list":

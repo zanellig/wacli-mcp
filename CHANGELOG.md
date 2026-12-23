@@ -9,6 +9,7 @@ Every release has a page with these notes on the [releases page](https://github.
 ### Fixed
 
 - `list_messages` and `search_messages` return an empty `messages` list when nothing matches. They returned `null` with wacli's internal paging fields. `list_chats` and `search_contacts` return an empty list instead of `null`.
+- When a wacli command fails, the error is wacli's reason, such as "not authenticated; run `wacli auth`". It was the exit code followed by wacli's raw JSON.
 
 ## [0.1.2] - 2026-11-25
 
