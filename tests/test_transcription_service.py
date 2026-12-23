@@ -25,7 +25,7 @@ FAKE_SERVICE = Path(__file__).with_name("fake_transcription_service.py")
 
 
 @pytest.fixture
-def sessions(media_dir: Path) -> Iterator[list[SharedTranscriber]]:
+def sessions() -> Iterator[list[SharedTranscriber]]:
     """Session clients created by a test. The service they share is stopped afterwards."""
     created: list[SharedTranscriber] = []
     yield created
@@ -130,7 +130,7 @@ def test_only_holders_of_the_key_can_talk_to_the_service(sessions: list[SharedTr
     assert response["ok"] is False and "protocol" in response["error"]
 
 
-def test_the_server_shares_transcription_by_default(media_dir: Path) -> None:
+def test_the_server_shares_transcription_by_default() -> None:
     from support import make_server
 
     for shared in (True, False):
@@ -153,7 +153,7 @@ def test_a_service_from_another_version_is_not_used(sessions: list[SharedTranscr
 
 
 def test_a_service_exiting_during_the_handshake_counts_as_not_running(
-    sessions: list[SharedTranscriber], media_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    sessions: list[SharedTranscriber], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An idle service can exit just as a session connects, which ends the handshake with EOFError."""
     client = session(sessions)
@@ -169,5 +169,5 @@ def test_a_service_exiting_during_the_handshake_counts_as_not_running(
 
     monkeypatch.setattr(ServiceAddress, "connect", dropped_once)
     assert client.transcribe(audio(tmp_path, "two")).text == "shared words from two"
-    monkeypatch.setattr(ServiceAddress, "connect", lambda self: (_ for _ in ()).throw(EOFError()))
+    monkeypatch.setattr(ServiceAddress, "connect", lambda _address: (_ for _ in ()).throw(EOFError()))
     assert client.status()["service"].startswith("not running")
