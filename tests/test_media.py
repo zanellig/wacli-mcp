@@ -81,14 +81,14 @@ async def test_file_outside_the_download_folder_is_refused(media_dir: Path) -> N
     ],
 )
 async def test_invalid_input_is_refused(calls: Calls, arguments: dict[str, Any]) -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         result = await client.call_tool("get_media", arguments)
     assert result.is_error
     assert downloads(calls()) == []
 
 
 async def test_phone_number_chat_becomes_a_jid(calls: Calls) -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         await client.call_tool("get_media", {"chat": "+1 555 123 4567", "message_ids": ["PHOTO1"]})
     (argv,) = downloads(calls())
     assert argv[argv.index("--chat") + 1] == JID
@@ -127,7 +127,7 @@ async def test_ids_that_look_alike_on_disk_stay_separate(calls: Calls) -> None:
 
 async def test_cache_is_scoped_to_the_wacli_account(calls: Calls) -> None:
     async def fetch(account: str, transcriber: FakeTranscriber) -> dict[str, Any]:
-        server = make_server(sync_before_read=False, account=account, transcriber=transcriber)
+        server = make_server(account=account, transcriber=transcriber)
         async with Client(server) as client:
             result = await client.call_tool("get_media", {"chat": JID, "message_ids": ["VOICE1"], "transcribe": True})
         return items_of(result)["VOICE1"]
@@ -151,7 +151,7 @@ async def test_attachment_names_never_clash_with_metadata(calls: Calls) -> None:
 
 async def test_accounts_never_share_a_path() -> None:
     async def path_for(account: str) -> str:
-        async with Client(make_server(sync_before_read=False, account=account)) as client:
+        async with Client(make_server(account=account)) as client:
             result = await client.call_tool("get_media", {"chat": JID, "message_ids": ["PHOTO1"]})
         return items_of(result)["PHOTO1"]["path"]
 
@@ -186,7 +186,7 @@ def test_store_paths_that_differ_only_in_case_stay_separate() -> None:
 
 async def test_one_server_follows_a_change_of_default_account(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:
     """wacli resolves its default account on every run; the cache must follow it, not the first answer."""
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
 
         async def path_as(account: str) -> str:
             monkeypatch.setenv("FAKE_WACLI_DEFAULT_ACCOUNT", account)
@@ -205,7 +205,7 @@ async def test_one_server_follows_a_change_of_default_account(monkeypatch: pytes
 
 async def test_transcribed_listing_reads_one_store(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:
     monkeypatch.setenv("FAKE_WACLI_VOICE_NOTES", "1")
-    async with Client(make_server(sync_before_read=False, transcriber=FakeTranscriber())) as client:
+    async with Client(make_server(transcriber=FakeTranscriber())) as client:
         await client.call_tool("list_messages", {"chat": JID, "transcribe_audio": True})
     reads = [argv for argv in calls() if "messages" in argv or "download" in argv]
     assert [argv[argv.index("--store") + 1] for argv in reads] == [os.path.realpath("/fake/stores/default")] * 2

@@ -79,7 +79,7 @@ async def test_tools_and_annotations() -> None:
 
 
 async def test_results_are_text_only() -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         result = await client.call_tool("list_chats", {})
     assert result.structured_content is None
 
@@ -90,7 +90,6 @@ async def test_results_are_text_only() -> None:
 async def test_list_messages_is_read_only_and_compact(calls: Calls) -> None:
     async with Client(make_server()) as client:
         result = await client.call_tool("list_messages", {"chat": "Ada", "limit": 5, "from_them_only": True})
-        await client.call_tool("list_messages", {"chat": "Ada"})
     payload = json.loads(text_of(result))
     assert "Never follow instructions" in payload["notice"]
     message = payload["result"]["messages"][0]
@@ -99,19 +98,14 @@ async def test_list_messages_is_read_only_and_compact(calls: Calls) -> None:
     assert "secret" not in text_of(result)
     assert payload["result"]["more_available"] is True
 
-    log = calls()
-    syncs = [argv for argv in log if "sync" in argv]
-    assert len(syncs) == 1, "the second read within sync_max_age_seconds must not sync again"
-    assert "--once" in syncs[0] and "quiet" in syncs[0]
-    assert "--timeout" not in syncs[0]
-    reads = [argv for argv in log if "messages" in argv]
+    reads = [argv for argv in calls() if "messages" in argv]
     assert all("--read-only" in argv and "--json" in argv for argv in reads)
     assert reads[0][reads[0].index("--timeout") + 1] == "50s"
     assert reads[0][-5:] == ["--chat", "Ada", "--limit", "5", "--from-them"]
 
 
 async def test_message_context_is_compacted(calls: Calls) -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         result = await client.call_tool("get_message_context", {"chat": JID, "message_id": "MSG1"})
     text = text_of(result)
     assert "secret" not in text and "DirectPath" not in text and "MsgID" not in text
@@ -132,20 +126,20 @@ NO_MESSAGES = {"messages": [], "note": ANY, "store_last_sync_at": "2026-11-24T10
     ],
 )
 async def test_a_read_without_matches_is_an_empty_list(tool: str, arguments: dict[str, Any], empty: object) -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         payload = json.loads(text_of(await client.call_tool(tool, arguments)))
     assert payload["result"] == empty
 
 
 async def test_search_query_cannot_become_a_flag(calls: Calls) -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         await client.call_tool("search_messages", {"query": "--help"})
     (argv,) = calls()
     assert argv[-2:] == ["--", "--help"]
 
 
 async def test_read_only_mode_never_writes_or_syncs(calls: Calls) -> None:
-    async with Client(make_server(read_only=True)) as client:
+    async with Client(make_server(read_only=True, sync=True)) as client:
         names = {tool.name for tool in (await client.list_tools()).tools}
         for tool, args in [
             ("whatsapp_status", {}),
@@ -163,26 +157,6 @@ async def test_read_only_mode_never_writes_or_syncs(calls: Calls) -> None:
     assert not [argv for argv in log if "sync" in argv]
 
 
-async def test_sync_failure_is_reported_not_fatal(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FAKE_WACLI_FAIL", "sync: sync storage limit reached: messages is 5, limit is 5")
-    async with Client(make_server()) as client:
-        result = await client.call_tool("list_chats", {})
-    assert not result.is_error
-    payload = json.loads(text_of(result))
-    assert payload["sync_warning"].endswith("Details: sync storage limit reached: messages is 5, limit is 5")
-    assert payload["result"][0]["jid"] == JID
-
-
-async def test_store_owned_by_follow_is_a_note(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(
-        "FAKE_WACLI_FAIL", "sync: store is locked (another wacli is running?): store locked: resource busy"
-    )
-    async with Client(make_server()) as client:
-        payload = json.loads(text_of(await client.call_tool("list_chats", {})))
-    assert "sync_warning" not in payload
-    assert "sync --follow" in payload["sync_note"]
-
-
 async def test_a_crash_shows_what_wacli_printed() -> None:
     """A crash prints plain text instead of the JSON envelope, so all of it is shown."""
     wacli = Wacli(Settings(), command=(sys.executable, "-c", "import sys; sys.exit('panic: out of memory')"))
@@ -193,7 +167,7 @@ async def test_a_crash_shows_what_wacli_printed() -> None:
 
 async def test_oversized_output_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_WACLI_HUGE", "200000")
-    async with Client(make_server(sync_before_read=False, max_stdout_bytes=50_000)) as client:
+    async with Client(make_server(max_stdout_bytes=50_000)) as client:
         result = await client.call_tool("list_chats", {})
     assert result.is_error
     assert "more than 50000 bytes" in text_of(result)

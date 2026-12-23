@@ -6,14 +6,14 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     """Server settings. Every field maps to `WACLI_MCP_<FIELD_NAME>`."""
 
-    model_config = SettingsConfigDict(env_prefix="WACLI_MCP_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="WACLI_MCP_", extra="ignore", populate_by_name=True)
 
     wacli_path: str = Field(
         default="wacli",
@@ -30,9 +30,9 @@ class Settings(BaseSettings):
     read_only: bool = Field(
         default=False,
         description=(
-            "Hide the send tool and skip the pre-read sync, so no tool connects to WhatsApp as your linked "
-            "device or writes wacli's local store. get_media still downloads attachments from WhatsApp's media "
-            "servers. Run `wacli sync --follow` separately to keep reads current."
+            "Hide the send tool and don't sync, so nothing connects to WhatsApp as your linked device or writes "
+            "wacli's local store. get_media still downloads attachments from WhatsApp's media servers. Run "
+            "`wacli sync --follow` separately to keep reads current."
         ),
     )
     send_confirmation: Literal["client", "server"] = Field(
@@ -47,27 +47,14 @@ class Settings(BaseSettings):
         default=False,
         description="Let wacli fetch link previews for URLs in sent messages.",
     )
-    sync_before_read: bool = Field(
+    sync: bool = Field(
         default=True,
+        # The name until 0.1.2. Someone who turned the sync off with it must not be connected by an upgrade.
+        validation_alias=AliasChoices("WACLI_MCP_SYNC", "WACLI_MCP_SYNC_BEFORE_READ"),
         description=(
-            "Run a short `wacli sync --once` before reads when the local store may be stale. "
-            "Skipped when a `wacli sync --follow` process already owns the store."
+            "Keep the local store current with `wacli sync --follow` while the server runs, unless another "
+            "process already does."
         ),
-    )
-    sync_max_age_seconds: float = Field(
-        default=60,
-        ge=0,
-        description="Skip the pre-read sync if the last one finished this recently.",
-    )
-    sync_idle_exit_seconds: float = Field(
-        default=4,
-        gt=0,
-        description="How long the pre-read sync waits for new events before exiting.",
-    )
-    sync_timeout_seconds: float = Field(
-        default=45,
-        gt=0,
-        description="Upper bound for one pre-read sync.",
     )
     command_timeout_seconds: float = Field(
         default=60,

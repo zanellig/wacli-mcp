@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from mcp.client import Client
 
+from wacli_mcp import wacli
 from wacli_mcp.settings import Settings
 from wacli_mcp.wacli import Wacli
 
@@ -26,7 +27,7 @@ LOCKED = "store is locked (another wacli is running?): store locked: resource te
 async def failing(monkeypatch: pytest.MonkeyPatch, failure: str, tool: str, arguments: dict[str, Any]) -> str:
     """The error `tool` shows while a wacli command fails. `failure` is "<command>: <what wacli prints>"."""
     monkeypatch.setenv("FAKE_WACLI_FAIL", failure)
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         result = await client.call_tool(tool, arguments)
     assert result.is_error
     return text_of(result)
@@ -69,7 +70,7 @@ async def test_a_failed_read_says_what_to_do(monkeypatch: pytest.MonkeyPatch, pr
 
 
 async def test_an_unknown_message_id_is_named_as_the_problem() -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         result = await client.call_tool("get_message_context", {"chat": JID, "message_id": "NOPE"})
     assert result.is_error
     assert text_of(result).endswith("No message with this id in this chat. Check the chat and id with list_messages.")
@@ -102,6 +103,7 @@ async def test_a_failed_download_says_why(monkeypatch: pytest.MonkeyPatch, print
         LOCKED,
         DIAL,
         "read-only mode: command would intentionally modify WhatsApp or the local store",
+        "request timed out in the send queue before dispatch; it was not sent",
         "recipient is not on WhatsApp: no LID found for 15551234567@s.whatsapp.net from server",
         "send text to the linked account itself is not supported: WhatsApp can acknowledge self-messages",
         f"quoted message MSG9 not found in local store for chat {JID}; run `wacli sync` first",
@@ -110,6 +112,7 @@ async def test_a_failed_download_says_why(monkeypatch: pytest.MonkeyPatch, print
     ],
 )
 async def test_a_send_that_never_started_can_be_repeated(monkeypatch: pytest.MonkeyPatch, printed: str) -> None:
+    monkeypatch.setattr(wacli, "_LOCKED_SEND_SECONDS", 0)
     text = await failing(monkeypatch, f"send text: {printed}", "send_text", {"to": JID, "text": "hi"})
     assert text.endswith(". Nothing was sent.")
     assert printed not in text
@@ -162,7 +165,7 @@ async def test_status_explains_a_store_it_cannot_read(monkeypatch: pytest.Monkey
 async def test_a_blank_value_does_not_widen_a_read(
     calls: Calls, tool: str, arguments: dict[str, Any], parameters: list[str]
 ) -> None:
-    async with Client(make_server(sync_before_read=False)) as client:
+    async with Client(make_server()) as client:
         for parameter in parameters:
             for blank in ("", "  "):
                 result = await client.call_tool(tool, {**arguments, parameter: blank})

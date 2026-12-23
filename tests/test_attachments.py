@@ -99,7 +99,7 @@ async def test_transcription_failure_is_an_item_error() -> None:
 async def test_list_messages_adds_voice_note_transcripts(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:
     monkeypatch.setenv("FAKE_WACLI_VOICE_NOTES", "2")
     transcriber = FakeTranscriber()
-    async with Client(make_server(sync_before_read=False, transcriber=transcriber)) as client:
+    async with Client(make_server(transcriber=transcriber)) as client:
         plain = json.loads(text_of(await client.call_tool("list_messages", {"chat": JID})))
         assert downloads(calls()) == [], "voice notes are only downloaded when asked"
         result = await client.call_tool("list_messages", {"chat": JID, "transcribe_audio": True})
@@ -113,7 +113,7 @@ async def test_list_messages_adds_voice_note_transcripts(monkeypatch: pytest.Mon
 async def test_list_messages_caps_transcripts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_WACLI_VOICE_NOTES", "21")
     transcriber = FakeTranscriber()
-    async with Client(make_server(sync_before_read=False, transcriber=transcriber)) as client:
+    async with Client(make_server(transcriber=transcriber)) as client:
         result = await client.call_tool("list_messages", {"chat": JID, "limit": 50, "transcribe_audio": True})
     payload = json.loads(text_of(result))
     transcribed = [m for m in payload["result"]["messages"] if "transcript" in m]
@@ -124,7 +124,7 @@ async def test_list_messages_caps_transcripts(monkeypatch: pytest.MonkeyPatch) -
 async def test_list_messages_reports_missing_extra(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:
     monkeypatch.setenv("FAKE_WACLI_VOICE_NOTES", "1")
     transcriber = FakeTranscriber(reason=INSTALL_HINT)
-    async with Client(make_server(sync_before_read=False, transcriber=transcriber)) as client:
+    async with Client(make_server(transcriber=transcriber)) as client:
         result = await client.call_tool("list_messages", {"chat": JID, "transcribe_audio": True})
     assert json.loads(text_of(result))["transcription_unavailable"] == INSTALL_HINT
     assert downloads(calls()) == []
@@ -154,7 +154,7 @@ async def test_saved_transcripts_work_without_the_extra(monkeypatch: pytest.Monk
     assert items["VOICE0"]["transcript"] == "words from VOICE0"
 
     monkeypatch.setenv("FAKE_WACLI_VOICE_NOTES", "2")
-    async with Client(make_server(sync_before_read=False, transcriber=missing)) as client:
+    async with Client(make_server(transcriber=missing)) as client:
         payload = json.loads(text_of(await client.call_tool("list_messages", {"chat": JID, "transcribe_audio": True})))
     messages = {m["id"]: m for m in payload["result"]["messages"]}
     assert messages["VOICE0"]["transcript"] == "words from VOICE0"
