@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run it replaces. Each push to main is a group of its own, so its run always
+# finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
@@ -15,18 +21,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync --locked
-      - run: uv run --no-sync ruff check .
-      - run: uv run --no-sync ruff format --check .
-      - run: uv run --no-sync basedpyright
-      - run: uv run --no-sync pytest
+      # The macos job runs these too, through the names after `&`. Add a new check to both.
+      - run: &sync uv sync --locked
+      - run: &lint uv run --no-sync ruff check .
+      - run: &format uv run --no-sync ruff format --check .
+      - run: &types uv run --no-sync basedpyright
+      - run: &tests uv run --no-sync pytest
 
   structure:
     name: structure checks
@@ -71,11 +78,53 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 18
       # Hides any uv on PATH, so the launcher downloads the pinned uv and runs the server from this checkout.
-      - run: node npm/test/smoke.mjs --without-uv
+      - run: &npm-smoke node npm/test/smoke.mjs --without-uv
+
+  # What `check` and `npm` run on the other systems, in one job: GitHub has few macOS machines, and each job waits for
+  # its own. Each step runs even when an earlier one fails, so the job reports all of them.
+  macos:
+    name: macos-latest / Python 3.11, Python 3.13, npm package
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.11"
+      - run: *sync
+      - if: ${{ !cancelled() }}
+        run: *lint
+      - if: ${{ !cancelled() }}
+        run: *format
+      - if: ${{ !cancelled() }}
+        run: *types
+      - if: ${{ !cancelled() }}
+        run: *tests
+      # uv replaces a .venv made for another Python, so no later step can run in the 3.11 one.
+      - name: Switch to Python 3.13
+        if: ${{ !cancelled() }}
+        run: echo "UV_PYTHON=3.13" >> "$GITHUB_ENV"
+      - if: ${{ !cancelled() }}
+        run: *sync
+      - if: ${{ !cancelled() }}
+        run: *lint
+      - if: ${{ !cancelled() }}
+        run: *format
+      - if: ${{ !cancelled() }}
+        run: *types
+      - if: ${{ !cancelled() }}
+        run: *tests
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 18
+      - if: ${{ !cancelled() }}
+        run: *npm-smoke
+        env:
+          UV_PYTHON: ""  # as in the npm job, the launcher's uv picks the Python
