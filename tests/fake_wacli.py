@@ -223,13 +223,17 @@ def messages_page(call: Call) -> NoReturn:
         {**MESSAGE, "MsgID": f"VOICE{n}", "Text": "[Audio]", "DisplayText": "Sent audio", "MediaType": "audio"}
         for n in range(call.config.voice_notes)
     ]
+    # Newest first, as the test lists them. `--before` leaves out its own second.
+    messages = [*({**MESSAGE, **fields} for fields in call.config.messages), *voice_notes] if call.matches else []
+    if "--before" in call.argv:
+        messages = [message for message in messages if message["Timestamp"] < call.value("--before")]
+    page = messages[: int(call.value("--limit"))]
+    has_more = len(page) < len(messages)
     reply(
         {
             "fts": True,
-            "messages": [*({**MESSAGE, **fields} for fields in call.config.messages), *voice_notes]
-            if call.matches
-            else None,
-            "page": {"has_more": call.matches, "next_cursor": "c1" if call.matches else None},
+            "messages": page or None,
+            "page": {"has_more": has_more, "next_cursor": "c1" if has_more else None},
             "source": {"last_sync_at": "2026-11-24T10:01:00Z", "scope": "local_archive"},
         }
     )
