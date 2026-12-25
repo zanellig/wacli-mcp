@@ -29,8 +29,9 @@ from wacli_mcp.settings import Settings
 from wacli_mcp.store_sync import StoreSync
 from wacli_mcp.transcription import Transcriber, WhisperTranscriber
 from wacli_mcp.transcription_service import SharedTranscriber
-from wacli_mcp.wacli import Message, MessagePage, Wacli
+from wacli_mcp.wacli import MessagePage, Wacli
 from wacli_mcp.wacli_errors import WacliError
+from wacli_mcp.wacli_messages import Message
 
 T = TypeVar("T")
 
