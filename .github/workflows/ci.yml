@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Runs every job on a branch, macOS too: `gh workflow run ci.yml --ref <branch>`.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -89,8 +91,13 @@ jobs:
 
   # What `check` and `npm` run on the other systems, in one job: GitHub has few macOS machines, and each job waits for
   # its own. Each step runs even when an earlier one fails, so the job reports all of them.
+  # In a stack of pull requests only the top one runs it, because its branch has the changes of all the others.
+  # "Merging a stack" in AGENTS.md says when that run counts for the pull requests below.
   macos:
     name: macos-latest / Python 3.11, Python 3.13, npm package
+    if: >-
+      github.event.pull_request.stack == null ||
+      github.event.pull_request.stack.position == github.event.pull_request.stack.size
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
