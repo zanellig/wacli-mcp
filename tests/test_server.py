@@ -328,7 +328,7 @@ async def test_default_sends_without_asking(calls: Calls) -> None:
     assert argv[argv.index("--message") + 1] == "TEST"
 
 
-@pytest.mark.parametrize("to", ["+5491112345678", "+54 9 11 1234-5678", "5491112345678", "(549) 11-1234.5678"])
+@pytest.mark.parametrize("to", ["+5491112345678", "+54 9 11 1234-5678", "+54 (9) 11.1234.5678", " +5491112345678 "])
 async def test_phone_numbers_become_jids(calls: Calls, to: str) -> None:
     async with Client(make_server()) as client:
         result = await client.call_tool("send_text", {"to": to, "text": "hi"})
@@ -343,6 +343,25 @@ async def test_names_and_bad_numbers_are_refused(calls: Calls, to: str) -> None:
         result = await client.call_tool("send_text", {"to": to, "text": "hi"})
     assert result.is_error
     assert sends(calls()) == []
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        "(555) 123-4567",  # would go to +55 51 234567, with Brazil's country code
+        "555 123 4567",
+        "5551234567",
+        "011 1234-5678",
+        "+44 (0)20 7946 0958",  # the (0) is only dialled inside the country
+        "+0 11 1234 5678",
+    ],
+)
+async def test_a_number_that_would_reach_someone_else_is_refused(calls: Calls, to: str) -> None:
+    async with Client(make_server()) as client:
+        result = await client.call_tool("send_text", {"to": to, "text": "hi"})
+    assert sends(calls()) == []
+    assert result.is_error
+    assert "country code" in text_of(result)
 
 
 async def test_server_mode_accepts_phone_numbers(calls: Calls) -> None:
