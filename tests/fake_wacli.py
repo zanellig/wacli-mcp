@@ -37,6 +37,8 @@ class FakeWacliConfig:
     huge: int = 0
     # `messages list` also returns this many voice notes (VOICE0, VOICE1, ...).
     voice_notes: int = 0
+    # The messages `messages list` returns, as a JSON list. Each one is the fields that differ from MESSAGE.
+    messages: tuple[dict[str, object], ...] = ({},)
     # The account `doctor` reports when no `--account` is given.
     default_account: str = "default"
     # The events `sync` prints before it waits to be stopped. After "logged_out" it exits instead, as wacli does.
@@ -64,6 +66,7 @@ class FakeWacliConfig:
             send_to=get("SEND_TO"),
             huge=int(get("HUGE") or 0),
             voice_notes=int(get("VOICE_NOTES") or 0),
+            messages=tuple(json.loads(get("MESSAGES") or "[{}]")),
             default_account=get("DEFAULT_ACCOUNT") or "default",
             sync_events=tuple((get("SYNC_EVENTS") or ",".join(cls.sync_events)).split(",")),
             locked_store=Path(locked_store) if locked_store else None,
@@ -223,7 +226,9 @@ def messages_page(call: Call) -> NoReturn:
     reply(
         {
             "fts": True,
-            "messages": [MESSAGE, *voice_notes] if call.matches else None,
+            "messages": [*({**MESSAGE, **fields} for fields in call.config.messages), *voice_notes]
+            if call.matches
+            else None,
             "page": {"has_more": call.matches, "next_cursor": "c1" if call.matches else None},
             "source": {"last_sync_at": "2026-11-24T10:01:00Z", "scope": "local_archive"},
         }
