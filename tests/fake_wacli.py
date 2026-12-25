@@ -126,6 +126,9 @@ MEDIA = {
     "STICKER": ("sticker", "image/webp", "message-{id}.webp", b"RIFF fake webp"),
     "DOC": ("document", "application/pdf", "lease (final).pdf", b"%PDF-1.7 fake"),
     "CLIP": ("video", "video/mp4", "message-{id}.mp4", b"fake mp4"),
+    # Ids that are names of Windows devices.
+    "CON": ("document", "application/pdf", "message-{id}.pdf", b"%PDF-1.7 fake"),
+    "LPT1": ("document", "application/pdf", "message-{id}.pdf", b"%PDF-1.7 fake"),
     # Documents whose names look like the cache's own metadata files.
     "media": ("document", "application/json", "message-{id}.json", b'{"kind": "document"}'),
     "transcript": ("document", "application/json", "message-{id}.json", b'{"kind": "document"}'),
