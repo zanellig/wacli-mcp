@@ -98,7 +98,7 @@ layers = [
     "attachments : confirmation",
     "media : store_sync : transcription_service",
     "wacli : transcription",
-    "settings : wacli_errors : until_stdin_closes : _version",
+    "settings : wacli_errors : wacli_messages : until_stdin_closes : _version",
 ]
 
 [tool.basedpyright]
