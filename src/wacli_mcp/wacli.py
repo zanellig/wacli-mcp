@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn
@@ -263,12 +263,23 @@ class Wacli:
         from_them_only: bool,
         store: str | None = None,
     ) -> MessagePage:
-        """A chat's messages, newest first. `store` reads that store folder instead of the configured one."""
-        args = ["messages", "list", "--chat", chat, "--limit", str(limit)]
-        args += [*_option("--before", before), *_option("--after", after)]
+        """A chat's messages, newest first. `store` reads that store folder instead of the configured one.
+
+        `before` with the last message's timestamp continues the page. WhatsApp times are whole seconds, so a page
+        has more than `limit` messages when the last one shares its second with others: `before` would skip those.
+        """
+        args = ["messages", "list", "--chat", chat, *_option("--before", before), *_option("--after", after)]
         if from_them_only:
             args.append("--from-them")
-        return _message_page(await self._run(args, store=store))
+        asked = limit + 1
+        while True:
+            page = _message_page(await self._run([*args, "--limit", str(asked)], store=store))
+            for end, message in enumerate(page.messages[limit:], start=limit):
+                if message.timestamp != page.messages[limit - 1].timestamp:
+                    return replace(page, messages=page.messages[:end], more_available=True)
+            if len(page.messages) < asked:
+                return page
+            asked *= 2
 
     async def search_messages(
         self, query: str, *, chat: str | None, sender: str | None, after: str | None, before: str | None, limit: int

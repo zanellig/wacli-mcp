@@ -14,6 +14,7 @@ Every release has a page with these notes on the [releases page](https://github.
 
 ### Fixed
 
+- Paging back through a chat with `before` no longer skips messages. WhatsApp times are whole seconds, so when a page ended between messages of the same second, such as photos sent together, the next page left out the rest of them. `list_messages` now returns all of that second, which can be a few messages more than `limit`.
 - A message's `text` is only what its sender wrote. It started with the message being replied to, and only the first line of that was marked with `>`. When you replied to a longer message, the other person's remaining lines read as your own words. The quoted message is now in `reply_to_id`, `reply_to_sender_jid` and `reply_to_text`. The message a reaction is for is in `reaction_to_text`, and the reaction's `text` is empty.
 - `send_text` refuses a phone number without `+` and its country code. It took `(555) 123-4567` as `+55 51 234567`, which has Brazil's country code, and `+44 (0)20 7946 0958` with the 0 that is only dialled inside the country, so a message could reach a stranger. This changes behavior: `5491112345678` must now be `+5491112345678`. `get_media` follows the same rule for `chat`.
 - A read no longer takes 45 seconds when many messages are waiting, and those messages arrive. The sync before a read was stopped after 45 seconds, and the next one had to continue from there, so a store that was weeks behind stayed behind. `search_contacts` no longer waits for messages at all.

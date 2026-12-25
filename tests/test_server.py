@@ -102,12 +102,12 @@ async def test_list_messages_is_read_only_and_compact(calls: Calls) -> None:
     assert message["text"] == "Can you send me the report?"
     assert message["id"] == "MSG1"
     assert "secret" not in text_of(result)
-    assert payload["result"]["more_available"] is True
+    assert "more_available" not in payload["result"]
 
     reads = [argv for argv in calls() if "messages" in argv]
     assert all("--read-only" in argv and "--json" in argv for argv in reads)
     assert reads[0][reads[0].index("--timeout") + 1] == "50s"
-    assert reads[0][-5:] == ["--chat", "Ada", "--limit", "5", "--from-them"]
+    assert reads[0][-5:] == ["--chat", "Ada", "--from-them", "--limit", "6"]
 
 
 async def test_message_context_is_compacted() -> None:
