@@ -130,20 +130,17 @@ async def test_list_messages_reports_missing_extra(monkeypatch: pytest.MonkeyPat
     assert downloads(calls()) == []
 
 
-async def test_unsaved_transcript_has_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    from wacli_mcp import media
+async def test_a_transcript_that_cannot_be_saved_is_still_returned() -> None:
+    async def transcribed() -> dict[str, Any]:
+        return items_of(await get_media(["VOICE1"], transcriber=FakeTranscriber(), transcribe=True))["VOICE1"]
 
-    real_write = media._write_json  # pyright: ignore[reportPrivateUsage]
-
-    def failing_write(path: Path, data: dict[str, Any]) -> None:
-        if path.name.startswith(".transcript-"):
-            raise OSError("disk full")
-        real_write(path, data)
-
-    monkeypatch.setattr(media, "_write_json", failing_write)
-    items = items_of(await get_media(["VOICE1"], transcriber=FakeTranscriber(), transcribe=True))
-    assert items["VOICE1"]["transcript"] == "words from VOICE1"
-    assert "transcript_file" not in items["VOICE1"]
+    # A folder with the transcript's name: no file can be written there.
+    saved = Path((await transcribed())["transcript_file"])
+    saved.unlink()
+    saved.mkdir()
+    item = await transcribed()
+    assert item["transcript"] == "words from VOICE1"
+    assert "transcript_file" not in item
 
 
 async def test_saved_transcripts_work_without_the_extra(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:

@@ -158,27 +158,35 @@ async def test_accounts_never_share_a_path() -> None:
     assert await path_for("a") != await path_for("b")
 
 
-def test_folder_names_never_meet() -> None:
-    from wacli_mcp.media import _entry_name, _file_stem  # pyright: ignore[reportPrivateUsage]
+async def test_ids_that_differ_only_in_case_stay_separate(calls: Calls) -> None:
+    """On Windows and macOS disks, `PHOTOab` and `PHOTOAB` would be one folder."""
+    items = items_of(await get_media(["PHOTOAB", "PHOTOab"]))
+    plain, generated = (Path(items[message_id]["path"]).parent for message_id in ("PHOTOAB", "PHOTOab"))
+    assert plain.name == "PHOTOAB"
+    # An id that spells the other one's folder, as far as an id can, gets a folder of its own.
+    lookalike = generated.name.lstrip("~").upper()
+    spelled = Path(items_of(await get_media([lookalike]))[lookalike]["path"]).parent
+    assert len({str(folder).lower() for folder in (plain, generated, spelled)}) == 3
+    assert len(downloads(calls())) == 3
 
-    assert _entry_name("3EB0C5A1F2") == "3EB0C5A1F2"
-    generated = _entry_name("3eb0c5a1f2")
-    assert generated.startswith("~") and generated.lower() != "3eb0c5a1f2"
-    # A plain uppercase id can't spell a generated name: plain names never contain `~`.
-    assert _entry_name(generated.upper().lstrip("~")) == generated.upper().lstrip("~")
-    assert _entry_name("CON").startswith("~") and _entry_name("lpt1").startswith("~")
-    assert _file_stem("CON") == "_CON" and _file_stem("A.B") == "A_B"
+
+async def test_no_path_uses_a_name_windows_reserves(media_dir: Path) -> None:
+    """Windows opens a device, not a file, for a path with a part such as `CON` or `LPT1.pdf`."""
+    items = items_of(await get_media(["CON", "LPT1"]))
+    for item in items.values():
+        parts = Path(item["path"]).relative_to(media_dir.resolve()).parts
+        assert not {part.split(".")[0].upper() for part in parts} & {"CON", "LPT1"}
 
 
-def test_store_paths_that_differ_only_in_case_stay_separate() -> None:
+async def test_store_paths_that_differ_only_in_case_stay_separate(tmp_path: Path) -> None:
     """Windows folders can be case-sensitive, so `Team` and `team` may be two different stores."""
-    library = library_with(FakeTranscriber())
-    folder = library._folder  # pyright: ignore[reportPrivateUsage]
-    (team, team_identity), (lower, lower_identity) = (
-        folder(store, JID, "PHOTO1") for store in ("C:/Stores/Team", "C:/Stores/team")
-    )
-    assert team != lower
-    assert team_identity["store_dir"] != lower_identity["store_dir"]
+
+    async def path_in(store: str) -> str:
+        async with Client(make_server(store=str(tmp_path / store))) as client:
+            result = await client.call_tool("get_media", {"chat": JID, "message_ids": ["PHOTO1"]})
+        return items_of(result)["PHOTO1"]["path"]
+
+    assert (await path_in("Team")).lower() != (await path_in("team")).lower()
 
 
 # Store resolution
