@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 import pytest
 from mcp.client import Client
 
-from support import JID, make_server, text_of
+from support import JID, Calls, make_server, text_of
 
 pytestmark = pytest.mark.anyio
 
@@ -97,3 +98,36 @@ async def test_paging_with_before_returns_every_message_once(monkeypatch: pytest
                 break
             older = {"before": page["messages"][-1]["timestamp"]}
     assert seen == [message["MsgID"] for message in messages]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"), [("list_messages", {"chat": JID}), ("search_messages", {"query": "hi"})]
+)
+async def test_a_date_is_a_day_where_the_user_is(calls: Calls, tool: str, arguments: dict[str, Any]) -> None:
+    """wacli reads a bare date as midnight UTC. In Buenos Aires that is 21:00 of the day before."""
+    async with Client(make_server()) as client:
+        await client.call_tool(tool, {**arguments, "after": "2026-12-23", "before": "2026-12-24"})
+    (argv,) = calls()
+    after, before = (datetime.fromisoformat(argv[argv.index(flag) + 1]) for flag in ("--after", "--before"))
+    assert after.tzinfo is not None and before.tzinfo is not None
+    assert after == datetime(2026, 12, 23).astimezone()
+    assert before == datetime(2026, 12, 24).astimezone()
+
+
+async def test_a_time_reaches_wacli_as_it_is(calls: Calls) -> None:
+    """wacli's own error explains a time it can't read."""
+    times = {"after": "2026-13-45", "before": "2026-12-24T10:00:00-03:00"}
+    async with Client(make_server()) as client:
+        await client.call_tool("list_messages", {"chat": JID, **times})
+    (argv,) = calls()
+    assert (argv[argv.index("--after") + 1], argv[argv.index("--before") + 1]) == tuple(times.values())
+
+
+@pytest.mark.parametrize("date", ["0001-01-01", "9999-12-31"])
+async def test_a_date_too_far_away_for_this_computer_is_no_error(calls: Calls, date: str) -> None:
+    """Which dates the operating system can place in a time zone depends on the system."""
+    async with Client(make_server()) as client:
+        result = await client.call_tool("list_messages", {"chat": JID, "after": date})
+    assert not result.is_error, text_of(result)
+    (argv,) = calls()
+    assert argv[argv.index("--after") + 1].startswith(date)

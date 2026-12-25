@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -38,6 +39,7 @@ _CONNECTION_LOST = frozenset({"disconnected", "stream_replaced", "stale"})
 # How long a send waits for a store that another wacli process holds without taking sends, and how often it tries.
 _LOCKED_SEND_SECONDS = 15
 _LOCK_RETRY_SECONDS = 1
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,18 @@ def _message_page(data: Any) -> MessagePage:
 
 def _option(flag: str, value: str | None) -> list[str]:
     return [] if value is None else [flag, value]
+
+
+def _period(after: str | None, before: str | None) -> list[str]:
+    """The flags for a period. A date is the start of that day on this computer; wacli would read it as UTC."""
+    flags: list[str] = []
+    for flag, time in (("--after", after), ("--before", before)):
+        if time and _DATE.fullmatch(time):
+            # Not a date this computer can place, such as 2026-13-45: wacli reads it or says what is wrong.
+            with contextlib.suppress(ValueError, OverflowError, OSError):
+                time = datetime.fromisoformat(time).astimezone().isoformat()
+        flags += _option(flag, time)
+    return flags
 
 
 def _real_store_path(store: str) -> str:
@@ -268,7 +282,7 @@ class Wacli:
         `before` with the last message's timestamp continues the page. WhatsApp times are whole seconds, so a page
         has more than `limit` messages when the last one shares its second with others: `before` would skip those.
         """
-        args = ["messages", "list", "--chat", chat, *_option("--before", before), *_option("--after", after)]
+        args = ["messages", "list", "--chat", chat, *_period(after, before)]
         if from_them_only:
             args.append("--from-them")
         asked = limit + 1
@@ -286,7 +300,7 @@ class Wacli:
     ) -> MessagePage:
         """Messages whose text matches `query`, in one chat or in all of them."""
         args = ["messages", "search", "--limit", str(limit), *_option("--chat", chat), *_option("--from", sender)]
-        args += [*_option("--after", after), *_option("--before", before), "--", query]
+        args += [*_period(after, before), "--", query]
         return _message_page(await self._run(args))
 
     async def message_context(self, chat: str, message_id: str, *, before: int, after: int) -> MessagePage:

@@ -90,8 +90,9 @@ class SendConfirmation(BaseModel):
 # Only leaving out an optional parameter means that. Trimmed, because wacli doesn't match an id with a space around it.
 _NotBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 _Chat = Annotated[_NotBlank, Field(description="Chat JID, phone number, or exact chat name.")]
-_Before = Annotated[_NotBlank | None, Field(description="Only messages before this time (RFC 3339 or YYYY-MM-DD).")]
-_After = Annotated[_NotBlank | None, Field(description="Only messages after this time (RFC 3339 or YYYY-MM-DD).")]
+_TIME_FORMAT = "RFC 3339, or YYYY-MM-DD for the start of that day in the user's time zone"
+_Before = Annotated[_NotBlank | None, Field(description=f"Only messages before this time ({_TIME_FORMAT}).")]
+_After = Annotated[_NotBlank | None, Field(description=f"Only messages after this time ({_TIME_FORMAT}).")]
 _Recipient = Annotated[
     str,
     Field(description="Recipient: a chat JID from list_chats or search_contacts, or a phone number like +15551234567."),
