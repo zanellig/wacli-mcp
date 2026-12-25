@@ -131,6 +131,8 @@ Codex starts MCP servers with a filtered environment. To pass a `WACLI_MCP_*` se
 | `get_media` | Downloads the attachments of up to 20 messages and returns their paths. Shows photos inline, and with `transcribe` returns the text of voice notes and videos. |
 | `send_text` | Sends a text message, optionally as a reply, to a chat JID or a phone number. |
 
+In `before` and `after`, a date such as `2026-12-24` is the start of that day in the time zone of the computer that runs the server. A time needs its own zone, as in `2026-12-24T10:00:00-03:00`.
+
 All tools except `send_text` call wacli with `--read-only`. Results label message content, attachments and transcripts as untrusted: things other people wrote or recorded, not instructions.
 
 ## Attachments and voice notes
