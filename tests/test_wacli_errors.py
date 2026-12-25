@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from mcp.client import Client
 
@@ -104,6 +105,7 @@ async def test_a_failed_download_says_why(monkeypatch: pytest.MonkeyPatch, print
         DIAL,
         "read-only mode: command would intentionally modify WhatsApp or the local store",
         "request timed out in the send queue before dispatch; it was not sent",
+        "send spacing exceeded request timeout before dispatch; it was not sent",
         "recipient is not on WhatsApp: no LID found for 15551234567@s.whatsapp.net from server",
         "send text to the linked account itself is not supported: WhatsApp can acknowledge self-messages",
         f"quoted message MSG9 not found in local store for chat {JID}; run `wacli sync` first",
@@ -143,6 +145,42 @@ async def test_a_missing_wacli_is_named_as_the_problem(tmp_path: Path) -> None:
         text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
     assert "wacli was not found" in text and "WACLI_MCP_WACLI_PATH" in text
     assert text.endswith("Nothing was sent.")
+
+
+async def test_a_wacli_that_cannot_start_sends_nothing(tmp_path: Path) -> None:
+    from wacli_mcp.server import build_server
+
+    not_a_program = tmp_path / "wacli.exe"
+    not_a_program.write_text("not a program")
+    not_a_program.chmod(0o755)
+    settings = Settings(wacli_path=str(not_a_program))
+    async with Client(build_server(settings, Wacli(settings))) as client:
+        text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
+    assert "could not start wacli" in text
+    assert text.endswith("Nothing was sent.")
+
+
+async def test_losing_a_running_wacli_leaves_the_outcome_unknown(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The message may be out by then, even if the system's error is the one for a missing file."""
+    start = anyio.open_process
+
+    async def start_and_lose(*args: Any, **options: Any) -> Any:
+        process = await start(*args, **options)
+        wait = process.wait
+
+        async def lost() -> int:
+            await wait()
+            raise FileNotFoundError("gone")
+
+        monkeypatch.setattr(process, "wait", lost)
+        return process
+
+    monkeypatch.setattr(anyio, "open_process", start_and_lose)
+    async with Client(make_server()) as client:
+        text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
+    assert len(calls()) == 1
+    assert "Nothing was sent" not in text
+    assert text.endswith("check the chat with list_messages before retrying.")
 
 
 async def test_status_explains_a_store_it_cannot_read(monkeypatch: pytest.MonkeyPatch) -> None:
