@@ -21,6 +21,7 @@ Every release has a page with these notes on the [releases page](https://github.
 - A read no longer takes 45 seconds when many messages are waiting, and those messages arrive. The sync before a read was stopped after 45 seconds, and the next one had to continue from there, so a store that was weeks behind stayed behind. `search_contacts` no longer waits for messages at all.
 - `send_text` waits up to 15 seconds for a store that another wacli command has locked, instead of failing at once.
 - `list_messages` and `search_messages` return an empty `messages` list when nothing matches. They returned `null` with wacli's internal paging fields. `list_chats` and `search_contacts` return an empty list instead of `null`.
+- `send_text` also says "Nothing was sent" when wacli can't start, and when a `wacli sync --send-spacing` of yours was too busy to take the message in time. It said the outcome may be unknown.
 - When a wacli command fails, the error says what went wrong and what to do about it. It was the exit code followed by wacli's raw JSON. For example, `get_message_context` with an unknown id says "No message with this id in this chat" instead of "sql: no rows in result set".
 - `send_text` says "Nothing was sent" when wacli failed before it could send. It said the outcome may be unknown after every failure.
 - The read tools refuse a blank `chat`, `sender`, `before`, `after`, `query` or `message_id`. wacli took a blank filter as no filter, so `list_messages` and `search_messages` could read every chat. To search everything, leave the parameter out.

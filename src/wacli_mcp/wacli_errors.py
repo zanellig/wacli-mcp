@@ -109,7 +109,8 @@ _MEANINGS = (
     ),
     # Sends
     _Meaning(
-        r"(?:request timed out in the send queue|request deadline passed) before dispatch",
+        r"(?:request timed out in the send queue|request deadline passed|send spacing exceeded request timeout)"
+        r" before dispatch",
         "wacli was still busy with earlier sends and did not get to this one.",
         nothing_sent=True,
     ),

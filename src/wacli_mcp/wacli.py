@@ -422,12 +422,7 @@ class Wacli:
         try:
             with anyio.fail_after(limit):
                 # On timeout or cancellation, leaving this block kills and reaps the process.
-                async with await anyio.open_process(
-                    argv,
-                    # The MCP server speaks JSON-RPC on stdin; wacli must never read it.
-                    stdin=subprocess.DEVNULL,
-                    creationflags=_CREATION_FLAGS,
-                ) as process:
+                async with await self._start(argv) as process:
                     assert process.stdout is not None and process.stderr is not None
                     async with anyio.create_task_group() as tg:
                         tg.start_soon(read_stdout, process, process.stdout)
@@ -435,6 +430,23 @@ class Wacli:
                     returncode = await process.wait()
         except TimeoutError as exc:
             raise WacliError(f"wacli timed out after {limit:g}s") from exc
+        except OSError as exc:
+            raise WacliError(f"lost contact with wacli while it was running: {exc}") from exc
+        if overflow:
+            raise WacliError(
+                f"wacli printed more than {self.max_stdout_bytes} bytes; narrow the query or lower `limit`"
+            )
+        return returncode, bytes(stdout), bytes(stderr_tail)
+
+    async def _start(self, argv: list[str]) -> Process:
+        """Start wacli. Only an error from here means that it can't have sent anything."""
+        try:
+            return await anyio.open_process(
+                argv,
+                # The MCP server speaks JSON-RPC on stdin; wacli must never read it.
+                stdin=subprocess.DEVNULL,
+                creationflags=_CREATION_FLAGS,
+            )
         except FileNotFoundError as exc:
             raise WacliError(
                 f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
@@ -442,9 +454,4 @@ class Wacli:
                 nothing_sent=True,
             ) from exc
         except OSError as exc:
-            raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}") from exc
-        if overflow:
-            raise WacliError(
-                f"wacli printed more than {self.max_stdout_bytes} bytes; narrow the query or lower `limit`"
-            )
-        return returncode, bytes(stdout), bytes(stderr_tail)
+            raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}", nothing_sent=True) from exc
