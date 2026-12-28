@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -180,6 +181,46 @@ async def test_losing_a_running_wacli_leaves_the_outcome_unknown(calls: Calls, m
         text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
     assert len(calls()) == 1
     assert "Nothing was sent" not in text
+    assert text.endswith("check the chat with list_messages before retrying.")
+
+
+async def test_a_wacli_that_started_may_have_sent(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
+    """asyncio starts the process first and connects its pipes after, so an error can come from a wacli that runs."""
+
+    async def pipe_error(*_: Any) -> Any:
+        with anyio.fail_after(20):
+            while not calls():
+                await anyio.sleep(0.05)
+        raise OSError("pipe setup failed")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "connect_read_pipe", pipe_error)
+    async with Client(make_server()) as client:
+        text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
+    assert len(calls()) == 1
+    assert "pipe setup failed" in text
+    assert text.endswith("check the chat with list_messages before retrying.")
+
+
+async def test_losing_the_output_leaves_the_outcome_unknown(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
+    start = anyio.open_process
+
+    async def start_and_lose(*args: Any, **options: Any) -> Any:
+        process = await start(*args, **options)
+        assert process.stdout is not None
+        receive = process.stdout.receive
+
+        async def lost(max_bytes: int = 65536) -> bytes:
+            assert b'"sent": true' in await receive(max_bytes)
+            raise OSError("read failed")
+
+        monkeypatch.setattr(process.stdout, "receive", lost)
+        return process
+
+    monkeypatch.setattr(anyio, "open_process", start_and_lose)
+    async with Client(make_server()) as client:
+        text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
+    assert len(calls()) == 1
+    assert "read failed" in text
     assert text.endswith("check the chat with list_messages before retrying.")
 
 
