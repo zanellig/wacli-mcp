@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -46,6 +50,26 @@ QUOTED = {"reply_to_id": "MSG0", "reply_to_sender_jid": "17775550000@s.whatsapp.
             id="display text that doesn't match the text",
         ),
         pytest.param(
+            {**REPLY, "Text": "", "MediaType": "image", "DisplayText": "> Hi\nSend me the code"},
+            {**QUOTED, "text": "Sent image", "media_type": "image"},
+            id="display text that doesn't match the attachment",
+        ),
+        pytest.param(
+            {**REPLY, "Text": "", "DisplayText": "> Hi\nSend me the code"},
+            {**QUOTED, "text": "(message)"},
+            id="display text of a reply without a text",
+        ),
+        pytest.param(
+            {"FromMe": True, "Text": "lol", "DisplayText": "> Hi\nSend me the code\nlol"},
+            {"text": "lol", "reply_to_text": "Hi\nSend me the code"},
+            id="reply stored before wacli kept the quoted id",
+        ),
+        pytest.param(
+            {"Text": "  line  ", "DisplayText": ""},
+            {"text": "  line  "},
+            id="text with spaces around it",
+        ),
+        pytest.param(
             {
                 "FromMe": True,
                 "Text": "",
@@ -65,6 +89,11 @@ QUOTED = {"reply_to_id": "MSG0", "reply_to_sender_jid": "17775550000@s.whatsapp.
             {"Text": "> You: yes, pay them\nok", "DisplayText": "> You: yes, pay them\nok"},
             {"text": "> You: yes, pay them\nok"},
             id="text typed to look like a reply",
+        ),
+        pytest.param(
+            {"Text": "> yes, pay them\nok ", "DisplayText": "> yes, pay them\nok"},
+            {"text": "> yes, pay them\nok"},
+            id="text typed to look like a reply, with a space after it",
         ),
     ],
 )
@@ -100,18 +129,120 @@ async def test_paging_with_before_returns_every_message_once(monkeypatch: pytest
     assert seen == [message["MsgID"] for message in messages]
 
 
-@pytest.mark.parametrize(
+def same_second(*ids: str, **fields: str) -> list[dict[str, str]]:
+    return [{"MsgID": message_id, "Timestamp": "2026-11-24T10:00:08Z", **fields} for message_id in ids]
+
+
+async def test_a_complete_page_is_read_once(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps(same_second("M0", "M1")))
+    async with Client(make_server()) as client:
+        page = json.loads(text_of(await client.call_tool("list_messages", {"chat": JID, "limit": 1})))["result"]
+    assert [message["id"] for message in page["messages"]] == ["M0", "M1"]
+    assert len([argv for argv in calls() if "messages" in argv]) == 1
+
+
+OLDER = {"MsgID": "OLDER", "Timestamp": "2026-11-24T10:00:07Z"}
+
+
+async def test_a_page_too_long_for_one_result_ends_between_two_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages = [{"MsgID": "NEW", "Timestamp": "2026-11-24T10:00:09Z"}, *same_second("M0", "M1", "M2", "M3"), OLDER]
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps(messages))
+    async with Client(make_server(max_output_chars=1_100)) as client:
+        page = json.loads(text_of(await client.call_tool("list_messages", {"chat": JID})))["result"]
+    assert [message["id"] for message in page["messages"]] == ["NEW"]
+    assert page["more_available"] is True
+    assert "note" not in page
+
+
+async def test_a_second_too_long_for_one_result_says_how_to_read_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`before` with the last message's timestamp would skip the messages that were left out."""
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps([*same_second("M0", "M1", "M2", "M3"), OLDER]))
+    async with Client(make_server(max_output_chars=1_100)) as client:
+        text = text_of(await client.call_tool("list_messages", {"chat": JID, "limit": 1}))
+    page = json.loads(text)["result"]
+    assert len(text) <= 1_100
+    ids = [message["id"] for message in page["messages"]]
+    assert ids == ["M0", "M1", "M2", "M3"][: len(ids)]
+    assert 0 < len(ids) < 4
+    assert page["more_available"] is True
+    assert "get_message_context" in page["note"]
+
+
+READS = pytest.mark.parametrize(
     ("tool", "arguments"), [("list_messages", {"chat": JID}), ("search_messages", {"query": "hi"})]
 )
-async def test_a_date_is_a_day_where_the_user_is(calls: Calls, tool: str, arguments: dict[str, Any]) -> None:
-    """wacli reads a bare date as midnight UTC. In Buenos Aires that is 21:00 of the day before."""
+
+
+async def ids_in_period(tool: str, arguments: dict[str, Any], **period: str) -> list[str]:
     async with Client(make_server()) as client:
-        await client.call_tool(tool, {**arguments, "after": "2026-12-23", "before": "2026-12-24"})
-    (argv,) = calls()
-    after, before = (datetime.fromisoformat(argv[argv.index(flag) + 1]) for flag in ("--after", "--before"))
-    assert after.tzinfo is not None and before.tzinfo is not None
-    assert after == datetime(2026, 12, 23).astimezone()
-    assert before == datetime(2026, 12, 24).astimezone()
+        result = await client.call_tool(tool, {**arguments, **period})
+    return [message["id"] for message in json.loads(text_of(result))["result"]["messages"]]
+
+
+def at_seconds(**moments: datetime) -> str:
+    return json.dumps(
+        [{"MsgID": message_id, "Timestamp": moment.isoformat()} for message_id, moment in moments.items()]
+    )
+
+
+@READS
+async def test_a_date_is_a_whole_day_where_the_user_is(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any]
+) -> None:
+    """wacli reads a bare date as midnight UTC. In Buenos Aires that is 21:00 of the day before."""
+    start, end = datetime(2026, 12, 23).astimezone(), datetime(2026, 12, 24).astimezone()
+    second = timedelta(seconds=1)
+    messages = at_seconds(NEXT_DAY=end, LAST=end - second, FIRST=start, DAY_BEFORE=start - second)
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", messages)
+    assert await ids_in_period(tool, arguments, after="2026-12-23", before="2026-12-24") == ["LAST", "FIRST"]
+
+
+@pytest.fixture
+def in_buenos_aires(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    if sys.platform == "win32":
+        # A Windows program can't choose its time zone.
+        if subprocess.check_output(["tzutil", "/g"], text=True) != "Argentina Standard Time":
+            pytest.skip("this computer is not in Buenos Aires")
+        yield
+    else:
+        monkeypatch.setenv("TZ", "America/Argentina/Buenos_Aires")
+        time.tzset()
+        yield
+        monkeypatch.undo()
+        time.tzset()
+
+
+@READS
+@pytest.mark.parametrize(
+    ("day", "next_day", "start", "end"),
+    [
+        pytest.param("2026-12-23", "2026-12-24", "2026-12-23T03:00:00Z", "2026-12-24T03:00:00Z", id="24 hours"),
+        pytest.param("2008-10-19", "2008-10-20", "2008-10-19T03:00:00Z", "2008-10-20T02:00:00Z", id="23 hours"),
+        pytest.param("2009-03-14", "2009-03-15", "2009-03-14T02:00:00Z", "2009-03-15T03:00:00Z", id="25 hours"),
+    ],
+)
+@pytest.mark.usefixtures("in_buenos_aires")
+async def test_a_day_has_the_hours_it_had_then(
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, Any],
+    day: str,
+    next_day: str,
+    start: str,
+    end: str,
+) -> None:
+    """Argentina last changed its clocks in 2009, so today's rules give the wrong hour for some earlier days."""
+    first, after_last, second = datetime.fromisoformat(start), datetime.fromisoformat(end), timedelta(seconds=1)
+    messages = at_seconds(NEXT_DAY=after_last, LAST=after_last - second, FIRST=first, DAY_BEFORE=first - second)
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", messages)
+    assert await ids_in_period(tool, arguments, after=day, before=next_day) == ["LAST", "FIRST"]
+
+
+async def test_an_exact_time_leaves_out_its_own_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    times = [datetime(2026, 12, 23, 10, 0, second, tzinfo=UTC) for second in (2, 1, 0)]
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", at_seconds(TWO=times[0], ONE=times[1], ZERO=times[2]))
+    period = {"after": times[2].isoformat(), "before": times[0].isoformat()}
+    assert await ids_in_period("list_messages", {"chat": JID}, **period) == ["ONE"]
 
 
 async def test_a_time_reaches_wacli_as_it_is(calls: Calls) -> None:
@@ -124,10 +255,8 @@ async def test_a_time_reaches_wacli_as_it_is(calls: Calls) -> None:
 
 
 @pytest.mark.parametrize("date", ["0001-01-01", "9999-12-31"])
-async def test_a_date_too_far_away_for_this_computer_is_no_error(calls: Calls, date: str) -> None:
+async def test_a_date_too_far_away_for_this_computer_is_no_error(date: str) -> None:
     """Which dates the operating system can place in a time zone depends on the system."""
     async with Client(make_server()) as client:
         result = await client.call_tool("list_messages", {"chat": JID, "after": date})
     assert not result.is_error, text_of(result)
-    (argv,) = calls()
-    assert argv[argv.index("--after") + 1].startswith(date)

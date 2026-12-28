@@ -15,13 +15,14 @@ import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
 
 import anyio
 from anyio.abc import ByteReceiveStream, Process
 
+from wacli_mcp.local_time import day_start
 from wacli_mcp.settings import Settings
 from wacli_mcp.wacli_errors import WacliError, explain
 from wacli_mcp.wacli_messages import Message, message_from
@@ -139,13 +140,16 @@ def _option(flag: str, value: str | None) -> list[str]:
 
 
 def _period(after: str | None, before: str | None) -> list[str]:
-    """The flags for a period. A date is the start of that day on this computer; wacli would read it as UTC."""
+    """The flags for a period. A date is the start of that day on this computer; wacli would read it as UTC.
+
+    wacli leaves out the second of `--after` itself, so a date starts one second earlier to have the whole day.
+    """
     flags: list[str] = []
-    for flag, time in (("--after", after), ("--before", before)):
+    for flag, time, earlier in (("--after", after, timedelta(seconds=1)), ("--before", before, timedelta())):
         if time and _DATE.fullmatch(time):
             # Not a date this computer can place, such as 2026-13-45: wacli reads it or says what is wrong.
             with contextlib.suppress(ValueError, OverflowError, OSError):
-                time = datetime.fromisoformat(time).astimezone().isoformat()
+                time = (day_start(date.fromisoformat(time)) - earlier).isoformat()
         flags += _option(flag, time)
     return flags
 
@@ -299,7 +303,7 @@ class Wacli:
             for end, message in enumerate(page.messages[limit:], start=limit):
                 if message.timestamp != page.messages[limit - 1].timestamp:
                     return replace(page, messages=page.messages[:end], more_available=True)
-            if len(page.messages) < asked:
+            if not page.more_available:
                 return page
             asked *= 2
 
