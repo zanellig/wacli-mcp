@@ -282,7 +282,11 @@ class ReadTools:
                     "Transcript text was left out to keep the result under WACLI_MCP_MAX_OUTPUT_CHARS. "
                     "Read it from each message's `transcript_file`, or ask for fewer messages."
                 )
-        fit_messages(payload, self._settings.max_output_chars)
+        if not fit_messages(payload, self._settings.max_output_chars):
+            raise ToolError(
+                "The newest messages of this page were sent in the same second and are too long for one result. "
+                f"To read them, the user has to raise WACLI_MCP_MAX_OUTPUT_CHARS ({self._settings.max_output_chars})."
+            )
         return self._render(payload)
 
     async def search_messages(
@@ -390,9 +394,11 @@ class ReadTools:
     def _render(self, payload: dict[str, Any]) -> str:
         text = to_json(payload)
         limit = self._settings.max_output_chars
-        if len(text) <= limit:
-            return text
-        return text[:limit] + "\n... [truncated: lower `limit` or narrow the query]"
+        if len(text) > limit:
+            raise ToolError(
+                f"The result is longer than WACLI_MCP_MAX_OUTPUT_CHARS ({limit}). Ask for less, or have the user raise it."
+            )
+        return text
 
 
 def _add_client_confirmed_send(server: MCPServer, wacli: Wacli) -> None:

@@ -81,36 +81,28 @@ def fit_transcripts(payload: dict[str, Any], entries: list[dict[str, Any]], limi
     return len(to_json(payload)) <= limit
 
 
-def fit_messages(payload: dict[str, Any], limit: int) -> None:
+def fit_messages(payload: dict[str, Any], limit: int) -> bool:
     """Leave out the oldest messages of a `list_messages` result until `to_json(payload)` fits in `limit` characters.
 
     The agent continues with the last message's `timestamp` as `before`, which skips the rest of that second, so
-    whole seconds are left out. If the newest second alone doesn't fit, a note says how to read the rest of it.
-    The newest message always stays, even when it is too long by itself.
+    whole seconds are left out. Returns whether the payload fits now: the newest second can be too long by itself.
     """
     result = payload["result"]
     messages = result["messages"]
-    times = [message["timestamp"] for message in messages]
 
     def size(count: int) -> int:
         return len(to_json({**payload, "result": {**result, "messages": messages[:count]}}))
 
-    def most_that_fit() -> int:
-        return bisect_right(range(len(messages)), limit, key=size) - 1
-
-    if len(messages) < 2 or size(len(messages)) <= limit:
-        return
+    if size(len(messages)) <= limit:
+        return True
     result["more_available"] = True
-    end = most_that_fit()
-    while end > 0 and times[end] == times[end - 1]:
+    end = bisect_right(range(len(messages)), limit, key=size) - 1
+    while end > 0 and messages[end]["timestamp"] == messages[end - 1]["timestamp"]:
         end -= 1
-    if end < 1 and times[0] == times[1]:
-        result["note"] = (
-            "More messages of the last one's second didn't fit in this result, and `before` would skip them. "
-            "To read them, call get_message_context with the last message's `id`, and `after` 0."
-        )
-        end = most_that_fit()
-    del messages[max(end, 1) :]
+    if end < 1:
+        return False
+    del messages[end:]
+    return True
 
 
 @dataclass
