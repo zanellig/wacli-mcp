@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 from pathlib import Path
 from typing import Any
@@ -148,7 +149,8 @@ async def test_a_missing_wacli_is_named_as_the_problem(tmp_path: Path) -> None:
     assert text.endswith("Nothing was sent.")
 
 
-async def test_a_wacli_that_cannot_start_sends_nothing(tmp_path: Path) -> None:
+async def test_a_wacli_that_cannot_start_must_be_checked(tmp_path: Path) -> None:
+    """Python reports this like a failure after the start, so it proves nothing."""
     from wacli_mcp.server import build_server
 
     not_a_program = tmp_path / "wacli.exe"
@@ -158,7 +160,7 @@ async def test_a_wacli_that_cannot_start_sends_nothing(tmp_path: Path) -> None:
     async with Client(build_server(settings, Wacli(settings))) as client:
         text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
     assert "could not start wacli" in text
-    assert text.endswith("Nothing was sent.")
+    assert text.endswith("check the chat with list_messages before retrying.")
 
 
 async def test_losing_a_running_wacli_leaves_the_outcome_unknown(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,14 +186,17 @@ async def test_losing_a_running_wacli_leaves_the_outcome_unknown(calls: Calls, m
     assert text.endswith("check the chat with list_messages before retrying.")
 
 
-async def test_a_wacli_that_started_may_have_sent(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("error", [OSError("pipe setup failed"), FileNotFoundError(errno.ENOENT, "pipe is gone")])
+async def test_a_wacli_that_started_may_have_sent(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
     """asyncio starts the process first and connects its pipes after, so an error can come from a wacli that runs."""
 
     async def pipe_error(*_: Any) -> Any:
         with anyio.fail_after(20):
             while not calls():
                 await anyio.sleep(0.05)
-        raise OSError("pipe setup failed")
+        raise error
 
     monkeypatch.setattr(asyncio.get_running_loop(), "connect_read_pipe", pipe_error)
     # Python 3.11 can wait forever for that process. The server's time limit then ends the wait.
@@ -201,7 +206,10 @@ async def test_a_wacli_that_started_may_have_sent(calls: Calls, monkeypatch: pyt
     assert text.endswith("check the chat with list_messages before retrying.")
 
 
-async def test_losing_the_output_leaves_the_outcome_unknown(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("error", [OSError("read failed"), anyio.BrokenResourceError(), anyio.ClosedResourceError()])
+async def test_losing_the_output_leaves_the_outcome_unknown(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
     start = anyio.open_process
 
     async def start_and_lose(*args: Any, **options: Any) -> Any:
@@ -211,7 +219,7 @@ async def test_losing_the_output_leaves_the_outcome_unknown(calls: Calls, monkey
 
         async def lost(max_bytes: int = 65536) -> bytes:
             assert b'"sent": true' in await receive(max_bytes)
-            raise OSError("read failed")
+            raise error
 
         monkeypatch.setattr(process.stdout, "receive", lost)
         return process
@@ -220,7 +228,7 @@ async def test_losing_the_output_leaves_the_outcome_unknown(calls: Calls, monkey
     async with Client(make_server()) as client:
         text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
     assert len(calls()) == 1
-    assert "read failed" in text
+    assert "lost contact with wacli" in text
     assert text.endswith("check the chat with list_messages before retrying.")
 
 

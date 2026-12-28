@@ -7,10 +7,10 @@ Callers use one method per command.
 from __future__ import annotations
 
 import contextlib
-import errno
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -41,8 +41,8 @@ _CONNECTION_LOST = frozenset({"disconnected", "stream_replaced", "stale"})
 # How long a send waits for a store that another wacli process holds without taking sends, and how often it tries.
 _LOCKED_SEND_SECONDS = 15
 _LOCK_RETRY_SECONDS = 1
-# The Windows error for a program made for another kind of processor, which has no errno of its own.
-_ERROR_EXE_MACHINE_TYPE_MISMATCH = 216
+# What reading from wacli or waiting for it can raise when the connection to it breaks.
+_LOST_CONTACT = (OSError, anyio.BrokenResourceError, anyio.ClosedResourceError)
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
@@ -85,11 +85,6 @@ def _failure_envelope(stderr: str) -> str:
     """The JSON envelope a failed command prints on stderr, after any warnings, or all of `stderr` if it has none."""
     _, start, rest = stderr.rpartition('{"success":')
     return start + rest
-
-
-def _is_no_program(error: OSError) -> bool:
-    """Whether the system refused to run the file because it isn't a program for this computer."""
-    return error.errno == errno.ENOEXEC or getattr(error, "winerror", None) == _ERROR_EXE_MACHINE_TYPE_MISMATCH
 
 
 def _event(line: str) -> tuple[str, dict[str, Any]]:
@@ -442,12 +437,12 @@ class Wacli:
                     returncode = await process.wait()
         except TimeoutError as exc:
             raise WacliError(f"wacli timed out after {limit:g}s") from exc
-        except (OSError, ExceptionGroup) as exc:
+        except (*_LOST_CONTACT, ExceptionGroup) as exc:
             # An error in one of the two readers comes out of the task group as a group.
-            if isinstance(exc, ExceptionGroup) and exc.split(OSError)[1]:
+            if isinstance(exc, ExceptionGroup) and exc.split(_LOST_CONTACT)[1]:
                 raise
             cause = exc.exceptions[0] if isinstance(exc, ExceptionGroup) else exc
-            raise WacliError(f"lost contact with wacli while it was running: {cause}") from exc
+            raise WacliError(f"lost contact with wacli while it was running: {cause!r}") from exc
         if overflow:
             raise WacliError(
                 f"wacli printed more than {self.max_stdout_bytes} bytes; narrow the query or lower `limit`"
@@ -458,7 +453,9 @@ class Wacli:
         """Start wacli.
 
         An error doesn't prove that it never ran: asyncio starts the process first and connects its pipes after.
+        Only a wacli that was already missing before the start can't have run.
         """
+        missing = shutil.which(self.command[0]) is None
         try:
             return await anyio.open_process(
                 argv,
@@ -466,13 +463,11 @@ class Wacli:
                 stdin=subprocess.DEVNULL,
                 creationflags=_CREATION_FLAGS,
             )
-        except FileNotFoundError as exc:
-            raise WacliError(
-                f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
-                "WACLI_MCP_WACLI_PATH to its path.",
-                nothing_sent=True,
-            ) from exc
         except OSError as exc:
-            raise WacliError(
-                f"could not start wacli ({self.command[0]!r}): {exc}", nothing_sent=_is_no_program(exc)
-            ) from exc
+            if missing and isinstance(exc, FileNotFoundError):
+                raise WacliError(
+                    f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
+                    "WACLI_MCP_WACLI_PATH to its path.",
+                    nothing_sent=True,
+                ) from exc
+            raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}") from exc
