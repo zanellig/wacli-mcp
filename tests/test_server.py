@@ -338,12 +338,6 @@ async def test_default_sends_without_asking(calls: Calls) -> None:
         (" +5491112345678 ", "5491112345678"),
         ("+45 12 34 56 78", "4512345678"),
         ("+39 06 5550 1234", "390655501234"),
-        # Without `+`, but too long to be missing the country code.
-        ("5491112345678", "5491112345678"),
-        ("(549) 11-1234.5678", "5491112345678"),
-        ("54 9 11 1234-5678", "5491112345678"),
-        ("15551234567", "15551234567"),
-        ("1 (555) 123-4567", "15551234567"),
     ],
 )
 async def test_phone_numbers_become_jids(calls: Calls, to: str, number: str) -> None:
@@ -367,10 +361,15 @@ async def test_names_and_bad_numbers_are_refused(calls: Calls, to: str) -> None:
 @pytest.mark.parametrize(
     "to",
     [
-        # Ten digits or fewer without `+`: as likely a number without its country code.
+        # Without `+`, a number can be missing its country code and be someone else's in another country.
+        "(51) 91234-5678",  # from Brazil, but +51 912 345 678 is a number in Peru
         "(458) 555-0123",  # from Oregon, but +45 85 55 01 23 is a Danish number
         "458 555 0123",
         "4585550123",
+        # Complete, but written like the ones above.
+        "5491112345678",
+        "54 9 11 1234-5678",
+        "1 (555) 123-4567",
         # A 0 that is dialled only inside the country. With it, these are other digits than the number's.
         "+44 (0)20 7946 0958",
         "+44 ( 0 )20 7946 0958",
@@ -390,7 +389,9 @@ async def test_a_number_that_could_be_someone_elses_is_refused(calls: Calls, to:
         fetched = await client.call_tool("get_media", {"chat": to, "message_ids": ["PHOTO1"]})
     assert sends(calls()) == [] and downloads(calls()) == []
     assert sent.is_error and fetched.is_error
-    assert "country code" in text_of(sent) and "country code" in text_of(fetched)
+    for refusal in (sent, fetched):
+        assert "a phone number with `+` and its country code" in text_of(refusal)
+        assert "ask the user" in text_of(refusal)
 
 
 async def test_server_mode_accepts_phone_numbers(calls: Calls) -> None:
