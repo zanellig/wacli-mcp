@@ -1,6 +1,6 @@
 """When a day starts where the user is, in the time zone of this computer.
 
-`datetime.astimezone` can answer that everywhere but on Windows. There it applies today's clock changes to every
+Python can answer that everywhere but on Windows. There it applies today's clock changes to every
 year, so an earlier day is an hour off in a place that has changed its rules since, such as Mexico in 2022.
 """
 
@@ -34,4 +34,5 @@ else:
 
     def day_start(day: date) -> datetime:
         """The first moment of `day`. Raises OSError or OverflowError for a day the system can't place."""
-        return datetime.combine(day, time()).astimezone(UTC)
+        # `astimezone` would be an hour early in Python 3.11 when the clocks go forward at midnight.
+        return datetime.fromtimestamp(datetime.combine(day, time()).timestamp(), UTC)
