@@ -7,6 +7,7 @@ Callers use one method per command.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -14,13 +15,14 @@ import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
 
 import anyio
 from anyio.abc import ByteReceiveStream, Process
 
+from wacli_mcp.local_time import day_start
 from wacli_mcp.settings import Settings
 from wacli_mcp.wacli_errors import WacliError, explain
 from wacli_mcp.wacli_messages import Message, message_from
@@ -39,6 +41,8 @@ _CONNECTION_LOST = frozenset({"disconnected", "stream_replaced", "stale"})
 # How long a send waits for a store that another wacli process holds without taking sends, and how often it tries.
 _LOCKED_SEND_SECONDS = 15
 _LOCK_RETRY_SECONDS = 1
+# The Windows error for a program made for another kind of processor, which has no errno of its own.
+_ERROR_EXE_MACHINE_TYPE_MISMATCH = 216
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
@@ -81,6 +85,11 @@ def _failure_envelope(stderr: str) -> str:
     """The JSON envelope a failed command prints on stderr, after any warnings, or all of `stderr` if it has none."""
     _, start, rest = stderr.rpartition('{"success":')
     return start + rest
+
+
+def _is_no_program(error: OSError) -> bool:
+    """Whether the system refused to run the file because it isn't a program for this computer."""
+    return error.errno == errno.ENOEXEC or getattr(error, "winerror", None) == _ERROR_EXE_MACHINE_TYPE_MISMATCH
 
 
 def _event(line: str) -> tuple[str, dict[str, Any]]:
@@ -131,13 +140,16 @@ def _option(flag: str, value: str | None) -> list[str]:
 
 
 def _period(after: str | None, before: str | None) -> list[str]:
-    """The flags for a period. A date is the start of that day on this computer; wacli would read it as UTC."""
+    """The flags for a period. A date is the start of that day on this computer; wacli would read it as UTC.
+
+    wacli leaves out the second of `--after` itself, so a date starts one second earlier to have the whole day.
+    """
     flags: list[str] = []
-    for flag, time in (("--after", after), ("--before", before)):
+    for flag, time, earlier in (("--after", after, timedelta(seconds=1)), ("--before", before, timedelta())):
         if time and _DATE.fullmatch(time):
             # Not a date this computer can place, such as 2026-13-45: wacli reads it or says what is wrong.
             with contextlib.suppress(ValueError, OverflowError, OSError):
-                time = datetime.fromisoformat(time).astimezone().isoformat()
+                time = (day_start(date.fromisoformat(time)) - earlier).isoformat()
         flags += _option(flag, time)
     return flags
 
@@ -291,7 +303,7 @@ class Wacli:
             for end, message in enumerate(page.messages[limit:], start=limit):
                 if message.timestamp != page.messages[limit - 1].timestamp:
                     return replace(page, messages=page.messages[:end], more_available=True)
-            if len(page.messages) < asked:
+            if not page.more_available:
                 return page
             asked *= 2
 
@@ -430,8 +442,12 @@ class Wacli:
                     returncode = await process.wait()
         except TimeoutError as exc:
             raise WacliError(f"wacli timed out after {limit:g}s") from exc
-        except OSError as exc:
-            raise WacliError(f"lost contact with wacli while it was running: {exc}") from exc
+        except (OSError, ExceptionGroup) as exc:
+            # An error in one of the two readers comes out of the task group as a group.
+            if isinstance(exc, ExceptionGroup) and exc.split(OSError)[1]:
+                raise
+            cause = exc.exceptions[0] if isinstance(exc, ExceptionGroup) else exc
+            raise WacliError(f"lost contact with wacli while it was running: {cause}") from exc
         if overflow:
             raise WacliError(
                 f"wacli printed more than {self.max_stdout_bytes} bytes; narrow the query or lower `limit`"
@@ -439,7 +455,10 @@ class Wacli:
         return returncode, bytes(stdout), bytes(stderr_tail)
 
     async def _start(self, argv: list[str]) -> Process:
-        """Start wacli. Only an error from here means that it can't have sent anything."""
+        """Start wacli.
+
+        An error doesn't prove that it never ran: asyncio starts the process first and connects its pipes after.
+        """
         try:
             return await anyio.open_process(
                 argv,
@@ -454,4 +473,6 @@ class Wacli:
                 nothing_sent=True,
             ) from exc
         except OSError as exc:
-            raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}", nothing_sent=True) from exc
+            raise WacliError(
+                f"could not start wacli ({self.command[0]!r}): {exc}", nothing_sent=_is_no_program(exc)
+            ) from exc
