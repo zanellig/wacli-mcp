@@ -122,6 +122,7 @@ async def test_disk_errors_become_item_errors(media_dir: Path) -> None:
 async def test_ids_that_look_alike_on_disk_stay_separate(calls: Calls) -> None:
     items = items_of(await get_media(["PHOTO.1", "PHOTO_1"]))
     assert items["PHOTO.1"]["path"] != items["PHOTO_1"]["path"]
+    assert Path(items["PHOTO.1"]["path"]).name.startswith("PHOTO_1.")
     assert len(downloads(calls())) == 2
 
 
@@ -181,12 +182,16 @@ async def test_no_path_uses_a_name_windows_reserves(media_dir: Path) -> None:
 async def test_store_paths_that_differ_only_in_case_stay_separate(tmp_path: Path) -> None:
     """Windows folders can be case-sensitive, so `Team` and `team` may be two different stores."""
 
-    async def path_in(store: str) -> str:
+    async def path_in(store: str) -> Path:
         async with Client(make_server(store=str(tmp_path / store))) as client:
             result = await client.call_tool("get_media", {"chat": JID, "message_ids": ["PHOTO1"]})
-        return items_of(result)["PHOTO1"]["path"]
+        return Path(items_of(result)["PHOTO1"]["path"])
 
-    assert (await path_in("Team")).lower() != (await path_in("team")).lower()
+    upper, lower = await path_in("Team"), await path_in("team")
+    assert str(upper).lower() != str(lower).lower()
+    # The manifest is what tells whether a saved file belongs to this store.
+    owners = [json.loads((path.parent / ".media.json").read_bytes())["identity"] for path in (upper, lower)]
+    assert [Path(owner["store_dir"]).name for owner in owners] == ["Team", "team"]
 
 
 # Store resolution
