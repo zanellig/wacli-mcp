@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from mcp.client import Client
 
-from support import JID, make_server, text_of
+from support import JID, Calls, make_server, text_of
 
 pytestmark = pytest.mark.anyio
 
@@ -97,3 +97,42 @@ async def test_paging_with_before_returns_every_message_once(monkeypatch: pytest
                 break
             older = {"before": page["messages"][-1]["timestamp"]}
     assert seen == [message["MsgID"] for message in messages]
+
+
+def same_second(*ids: str, **fields: str) -> list[dict[str, str]]:
+    return [{"MsgID": message_id, "Timestamp": "2026-11-24T10:00:08Z", **fields} for message_id in ids]
+
+
+async def test_a_complete_page_is_read_once(monkeypatch: pytest.MonkeyPatch, calls: Calls) -> None:
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps(same_second("M0", "M1")))
+    async with Client(make_server()) as client:
+        page = json.loads(text_of(await client.call_tool("list_messages", {"chat": JID, "limit": 1})))["result"]
+    assert [message["id"] for message in page["messages"]] == ["M0", "M1"]
+    assert len([argv for argv in calls() if "messages" in argv]) == 1
+
+
+OLDER = {"MsgID": "OLDER", "Timestamp": "2026-11-24T10:00:07Z"}
+
+
+async def test_a_page_too_long_for_one_result_ends_between_two_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages = [{"MsgID": "NEW", "Timestamp": "2026-11-24T10:00:09Z"}, *same_second("M0", "M1", "M2", "M3"), OLDER]
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps(messages))
+    async with Client(make_server(max_output_chars=1_100)) as client:
+        page = json.loads(text_of(await client.call_tool("list_messages", {"chat": JID})))["result"]
+    assert [message["id"] for message in page["messages"]] == ["NEW"]
+    assert page["more_available"] is True
+    assert "note" not in page
+
+
+async def test_a_second_too_long_for_one_result_says_how_to_read_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`before` with the last message's timestamp would skip the messages that were left out."""
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps([*same_second("M0", "M1", "M2", "M3"), OLDER]))
+    async with Client(make_server(max_output_chars=1_100)) as client:
+        text = text_of(await client.call_tool("list_messages", {"chat": JID, "limit": 1}))
+    page = json.loads(text)["result"]
+    assert len(text) <= 1_100
+    ids = [message["id"] for message in page["messages"]]
+    assert ids == ["M0", "M1", "M2", "M3"][: len(ids)]
+    assert 0 < len(ids) < 4
+    assert page["more_available"] is True
+    assert "get_message_context" in page["note"]

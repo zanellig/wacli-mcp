@@ -1,4 +1,4 @@
-"""Turns attachments and transcripts into tool results: one entry per message, inline photos, size limits.
+"""Turns messages, attachments and transcripts into tool results: one entry per message, inline photos, size limits.
 
 `MediaLibrary` owns downloading and caching. This module decides what a result shows, so the tool
 handlers in `server.py` only validate input and render.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+from bisect import bisect_right
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -32,7 +33,7 @@ Progress = Callable[[int, int, str], Awaitable[None]]
 
 
 def to_json(payload: dict[str, Any]) -> str:
-    """How every tool result is serialized. `fit_transcripts` measures with the same function."""
+    """How every tool result is serialized. The `fit_` functions measure with it."""
     return json.dumps(payload, ensure_ascii=False, indent=1)
 
 
@@ -78,6 +79,38 @@ def fit_transcripts(payload: dict[str, Any], entries: list[dict[str, Any]], limi
         entry.pop("transcript_truncated", None)
         entry["transcript_omitted"] = True
     return len(to_json(payload)) <= limit
+
+
+def fit_messages(payload: dict[str, Any], limit: int) -> None:
+    """Leave out the oldest messages of a `list_messages` result until `to_json(payload)` fits in `limit` characters.
+
+    The agent continues with the last message's `timestamp` as `before`, which skips the rest of that second, so
+    whole seconds are left out. If the newest second alone doesn't fit, a note says how to read the rest of it.
+    The newest message always stays, even when it is too long by itself.
+    """
+    result = payload["result"]
+    messages = result["messages"]
+    times = [message["timestamp"] for message in messages]
+
+    def size(count: int) -> int:
+        return len(to_json({**payload, "result": {**result, "messages": messages[:count]}}))
+
+    def most_that_fit() -> int:
+        return bisect_right(range(len(messages)), limit, key=size) - 1
+
+    if len(messages) < 2 or size(len(messages)) <= limit:
+        return
+    result["more_available"] = True
+    end = most_that_fit()
+    while end > 0 and times[end] == times[end - 1]:
+        end -= 1
+    if end < 1 and times[0] == times[1]:
+        result["note"] = (
+            "More messages of the last one's second didn't fit in this result, and `before` would skip them. "
+            "To read them, call get_message_context with the last message's `id`, and `after` 0."
+        )
+        end = most_that_fit()
+    del messages[max(end, 1) :]
 
 
 @dataclass

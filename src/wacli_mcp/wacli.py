@@ -277,7 +277,7 @@ class Wacli:
             for end, message in enumerate(page.messages[limit:], start=limit):
                 if message.timestamp != page.messages[limit - 1].timestamp:
                     return replace(page, messages=page.messages[:end], more_available=True)
-            if len(page.messages) < asked:
+            if not page.more_available:
                 return page
             asked *= 2
 
