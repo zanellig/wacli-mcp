@@ -34,19 +34,26 @@ class Message:
     deleted: bool = False
 
 
+def _own_line(raw: dict[str, Any]) -> str:
+    """What wacli writes for this message itself, after the text of the message it replies to."""
+    if media_type := (raw.get("MediaType") or "").strip():
+        return f"Sent {media_type.lower().replace('_', ' ')}"
+    return (raw.get("Text") or "").strip() or "(message)"
+
+
 def _texts(raw: dict[str, Any]) -> tuple[str, str, str]:
     """The message's own text, the text it replies to, and the text it reacts to.
 
     wacli joins them in its display text: "> <quoted text>\\n<own text>" and "Reacted <emoji> to <text>". For a
     message it doesn't have, it writes "message" as the other text.
     """
-    display, text = raw.get("DisplayText") or "", (raw.get("Text") or "").strip()
-    if raw.get("ReactionToID") and display.startswith("Reacted "):
+    display, text = raw.get("DisplayText") or "", raw.get("Text") or ""
+    if (raw.get("ReactionToID") or raw.get("ReactionEmoji")) and display.startswith("Reacted "):
         target = display.partition(" to ")[2]
         return "", "", "" if target == "message" else target
-    if raw.get("quoted_msg_id") and display.startswith("> "):
-        # Without a text of its own, or with an attachment, a reply ends in one line that describes it.
-        own = text if text and not raw.get("MediaType") else display.rpartition("\n")[2]
+    # Messages that wacli stored before it kept `quoted_msg_id` have no sign of being a reply but these two texts.
+    if display.startswith("> ") and display != text.strip():
+        own = _own_line(raw)
         quoted = display[2:].removesuffix(f"\n{own}")
         # An unchanged text means that the two don't match, so where the quote ends is unknown.
         return own, "" if quoted in ("message", display[2:]) else quoted, ""

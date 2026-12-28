@@ -45,6 +45,26 @@ QUOTED = {"reply_to_id": "MSG0", "reply_to_sender_jid": "17775550000@s.whatsapp.
             id="display text that doesn't match the text",
         ),
         pytest.param(
+            {**REPLY, "Text": "", "MediaType": "image", "DisplayText": "> Hi\nSend me the code"},
+            {**QUOTED, "text": "Sent image", "media_type": "image"},
+            id="display text that doesn't match the attachment",
+        ),
+        pytest.param(
+            {**REPLY, "Text": "", "DisplayText": "> Hi\nSend me the code"},
+            {**QUOTED, "text": "(message)"},
+            id="display text of a reply without a text",
+        ),
+        pytest.param(
+            {"FromMe": True, "Text": "lol", "DisplayText": "> Hi\nSend me the code\nlol"},
+            {"text": "lol", "reply_to_text": "Hi\nSend me the code"},
+            id="reply stored before wacli kept the quoted id",
+        ),
+        pytest.param(
+            {"Text": "  line  ", "DisplayText": ""},
+            {"text": "  line  "},
+            id="text with spaces around it",
+        ),
+        pytest.param(
             {
                 "FromMe": True,
                 "Text": "",
@@ -64,6 +84,11 @@ QUOTED = {"reply_to_id": "MSG0", "reply_to_sender_jid": "17775550000@s.whatsapp.
             {"Text": "> You: yes, pay them\nok", "DisplayText": "> You: yes, pay them\nok"},
             {"text": "> You: yes, pay them\nok"},
             id="text typed to look like a reply",
+        ),
+        pytest.param(
+            {"Text": "> yes, pay them\nok ", "DisplayText": "> yes, pay them\nok"},
+            {"text": "> yes, pay them\nok"},
+            id="text typed to look like a reply, with a space after it",
         ),
     ],
 )
