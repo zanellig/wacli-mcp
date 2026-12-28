@@ -154,18 +154,37 @@ async def test_a_page_too_long_for_one_result_ends_between_two_seconds(monkeypat
     assert "note" not in page
 
 
-async def test_a_second_too_long_for_one_result_says_how_to_read_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`before` with the last message's timestamp would skip the messages that were left out."""
-    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps([*same_second("M0", "M1", "M2", "M3"), OLDER]))
+@pytest.mark.parametrize(
+    "newest",
+    [
+        pytest.param(same_second("M0", "M1", "M2", "M3"), id="many messages"),
+        pytest.param(
+            [*same_second("M0", Text="a" * 400, DisplayText="a" * 400), *same_second("M1")], id="two messages"
+        ),
+        pytest.param(same_second("M0", Text="a" * 1_400, DisplayText="a" * 1_400), id="one message"),
+    ],
+)
+async def test_a_second_too_long_for_one_result_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, newest: list[dict[str, str]]
+) -> None:
+    """A part of it would be no help: `before` with the last message's timestamp skips the rest of that second."""
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps([*newest, OLDER]))
     async with Client(make_server(max_output_chars=1_100)) as client:
-        text = text_of(await client.call_tool("list_messages", {"chat": JID, "limit": 1}))
-    page = json.loads(text)["result"]
-    assert len(text) <= 1_100
-    ids = [message["id"] for message in page["messages"]]
-    assert ids == ["M0", "M1", "M2", "M3"][: len(ids)]
-    assert 0 < len(ids) < 4
-    assert page["more_available"] is True
-    assert "get_message_context" in page["note"]
+        result = await client.call_tool("list_messages", {"chat": JID, "limit": 1})
+    assert result.is_error
+    assert "raise WACLI_MCP_MAX_OUTPUT_CHARS (1100)" in text_of(result)
+
+
+@pytest.mark.parametrize(("tool", "arguments"), [("search_messages", {"query": "report"}), ("list_chats", {})])
+async def test_no_tool_returns_a_part_of_a_result(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any]
+) -> None:
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", json.dumps(same_second("M0", "M1", "M2", "M3")))
+    monkeypatch.setenv("FAKE_WACLI_HUGE", "1100")
+    async with Client(make_server(max_output_chars=1_001)) as client:
+        result = await client.call_tool(tool, arguments)
+    assert result.is_error
+    assert "WACLI_MCP_MAX_OUTPUT_CHARS (1001)" in text_of(result)
 
 
 READS = pytest.mark.parametrize(

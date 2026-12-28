@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     max_output_chars: int = Field(
         default=60_000,
         gt=1_000,
-        description="Truncate tool results longer than this.",
+        description="Longest tool result. `list_messages` returns fewer messages to fit; a longer result is an error.",
     )
     media_dir: Path | None = Field(
         default=None,
