@@ -61,14 +61,13 @@ Tools for the user's personal WhatsApp account, through the wacli command-line c
 _JID_RE = re.compile(r"^[0-9]{5,20}(-[0-9]{5,20})?@(s\.whatsapp\.net|g\.us|lid)$")
 # Any chat that can hold media, including channels and broadcast lists.
 _CHAT_JID_RE = re.compile(r"^[0-9A-Za-z._-]{1,64}@(s\.whatsapp\.net|g\.us|lid|newsletter|broadcast)$")
-# "+54 9 11 1234-5678", "1 (555) 123-4567", "5491112345678": digits with common separators.
-_PHONE_RE = re.compile(r"^\+?[0-9(][0-9 ().-]{6,30}$")
+# "+54 9 11 1234-5678": `+`, a country code, and digits with common separators. Without the `+` it could be a number
+# written for use inside a country: "(51) 91234-5678" is from Brazil, and +51 912 345 678 is someone in Peru.
+_PHONE_RE = re.compile(r"^\+[0-9(][0-9 ().-]{6,30}$")
 # "+44 (0)20 7946 0958", "+54 (011) 1234-5678": a 0 that is dialled only inside the country.
 _DOMESTIC_ZERO_RE = re.compile(r"\([ ().-]*0")
-# "(458) 555-0123" is a number in Oregon without its country code, and +45 85 55 01 23 is a number in Denmark. Up to
-# this many digits, a number without `+` can be either.
-_MAX_AMBIGUOUS_DIGITS = 10
 _PHONE_FORMAT = "a phone number with `+` and its country code, without a 0 in parentheses (+15551234567)"
+_NO_GUESS = "Don't guess a country code, and don't just put `+` in front of the digits: ask the user."
 _MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _MAX_TEXT_CHARS = 10_000
 
@@ -131,8 +130,6 @@ def _phone_jid(value: str) -> str | None:
         return None
     if _DOMESTIC_ZERO_RE.search(value) or digits.startswith("0"):  # no country code starts with 0
         return None
-    if not value.startswith("+") and len(digits) <= _MAX_AMBIGUOUS_DIGITS:
-        return None
     return f"{digits}@s.whatsapp.net"
 
 
@@ -149,7 +146,8 @@ def _media_chat_jid(chat: str) -> str:
     jid = chat if _CHAT_JID_RE.fullmatch(chat) else _phone_jid(chat)
     if jid is None:
         raise ToolError(
-            f"`chat` must be the message's `chat_jid` (15551234567@s.whatsapp.net, 120363...@g.us) or {_PHONE_FORMAT}."
+            f"`chat` must be the message's `chat_jid` (15551234567@s.whatsapp.net, 120363...@g.us) or {_PHONE_FORMAT}. "
+            f"{_NO_GUESS}"
         )
     return jid
 
@@ -164,8 +162,7 @@ def _recipient_jid(to: str) -> str:
         return jid
     raise ToolError(
         f"`to` must be a chat JID (15551234567@s.whatsapp.net, 120363...@g.us) or {_PHONE_FORMAT}. "
-        "Find a contact or group JID with search_contacts or list_chats. If you don't know a number's country code, "
-        "ask the user."
+        f"Find a contact or group JID with search_contacts or list_chats. {_NO_GUESS}"
     )
 
 
@@ -286,7 +283,11 @@ class ReadTools:
                     "Transcript text was left out to keep the result under WACLI_MCP_MAX_OUTPUT_CHARS. "
                     "Read it from each message's `transcript_file`, or ask for fewer messages."
                 )
-        fit_messages(payload, self._settings.max_output_chars)
+        if not fit_messages(payload, self._settings.max_output_chars):
+            raise ToolError(
+                "The newest messages of this page were sent in the same second and are too long for one result. "
+                f"To read them, the user has to raise WACLI_MCP_MAX_OUTPUT_CHARS ({self._settings.max_output_chars})."
+            )
         return self._render(payload)
 
     async def search_messages(
@@ -394,9 +395,11 @@ class ReadTools:
     def _render(self, payload: dict[str, Any]) -> str:
         text = to_json(payload)
         limit = self._settings.max_output_chars
-        if len(text) <= limit:
-            return text
-        return text[:limit] + "\n... [truncated: lower `limit` or narrow the query]"
+        if len(text) > limit:
+            raise ToolError(
+                f"The result is longer than WACLI_MCP_MAX_OUTPUT_CHARS ({limit}). Ask for less, or have the user raise it."
+            )
+        return text
 
 
 def _add_client_confirmed_send(server: MCPServer, wacli: Wacli) -> None:
