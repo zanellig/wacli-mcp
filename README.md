@@ -184,7 +184,7 @@ tool_timeout_sec = 600
 
 ## Sending
 
-`send_text` takes `to`, which is a chat JID (`15551234567@s.whatsapp.net`, `120363...@g.us`) or a phone number with `+` and its country code (`+54 9 11 1234-5678`). It refuses a number without them, because the same digits can belong to someone in another country. It also refuses contact names, because a name can match more than one chat; the agent looks names up with `search_contacts` or `list_chats` first. The server tells the agent to send right away when you gave the recipient and the exact text, and to show you any text it wrote itself before sending.
+`send_text` takes `to`, which is a chat JID (`15551234567@s.whatsapp.net`, `120363...@g.us`) or a phone number with `+` and its country code (`+54 9 11 1234-5678`). The `+` can be left out of a number with more than 10 digits. A shorter one could be missing its country code and belong to someone in another country, so it is refused. So is a 0 in parentheses, as in `+44 (0)20`, which is only dialled inside the country. It also refuses contact names, because a name can match more than one chat; the agent looks names up with `search_contacts` or `list_chats` first. The server tells the agent to send right away when you gave the recipient and the exact text, and to show you any text it wrote itself before sending.
 
 For a phone number, wacli asks WhatsApp for the account's current identifier just before sending, and WhatsApp can return the same account's other identifier (a `@lid` JID). When that happens, the result says where the message went.
 
@@ -238,7 +238,7 @@ All settings are environment variables.
 | `WACLI_MCP_LINK_PREVIEWS` | `false` | Let wacli fetch link previews for URLs in sent messages. |
 | `WACLI_MCP_SYNC` | `true` | Keep the local copy current with `wacli sync --follow` while a session is open. With `false`, reads return what the last sync left there. |
 | `WACLI_MCP_COMMAND_TIMEOUT_SECONDS` | `60` | Upper bound for any other wacli command. wacli gets a slightly shorter `--timeout`, so a send queued behind `wacli sync --follow` can't go out after wacli-mcp has reported a timeout. |
-| `WACLI_MCP_MAX_OUTPUT_CHARS` | `60000` | Truncate longer tool results. |
+| `WACLI_MCP_MAX_OUTPUT_CHARS` | `60000` | Longest tool result, in characters. `list_messages` then returns fewer messages. Other results are cut. |
 | `WACLI_MCP_MEDIA_DIR` | user cache folder | Where `get_media` saves attachments and transcripts. See [Attachments and voice notes](#attachments-and-voice-notes). |
 | `WACLI_MCP_INLINE_IMAGE_MAX_BYTES` | `1000000` | Largest photo that `get_media` also returns inline. `0` turns inline photos off. |
 | `WACLI_MCP_TRANSCRIBE_MODEL` | `large-v3-turbo` | faster-whisper model name, such as `small` for slower CPUs, or a local model folder. |
