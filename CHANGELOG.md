@@ -14,7 +14,7 @@ Every release has a page with these notes on the [releases page](https://github.
 
 ### Fixed
 
-- `send_text` refuses a phone number without `+` and its country code. It took `(555) 123-4567` as `+55 51 234567`, which has Brazil's country code, and `+44 (0)20 7946 0958` with the 0 that is only dialled inside the country, so a message could reach a stranger. This changes behavior: `5491112345678` must now be `+5491112345678`. `get_media` follows the same rule for `chat`.
+- `send_text` and `get_media` refuse a phone number that could be someone else's, so a message doesn't reach a stranger. That is a number of up to 10 digits without `+`, such as `(458) 555-0123`, which went to `+45 85 55 01 23` in Denmark, and one with a 0 in parentheses, such as `+44 (0)20 7946 0958`, where the 0 is only dialled inside the country. This changes behavior: write a complete number of up to 10 digits with `+`, and `+39 (06) 5550 1234` as `+39 06 5550 1234`.
 - A read no longer takes 45 seconds when many messages are waiting, and those messages arrive. The sync before a read was stopped after 45 seconds, and the next one had to continue from there, so a store that was weeks behind stayed behind. `search_contacts` no longer waits for messages at all.
 - `send_text` waits up to 15 seconds for a store that another wacli command has locked, instead of failing at once.
 - `list_messages` and `search_messages` return an empty `messages` list when nothing matches. They returned `null` with wacli's internal paging fields. `list_chats` and `search_contacts` return an empty list instead of `null`.
