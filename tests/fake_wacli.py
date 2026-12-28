@@ -33,8 +33,6 @@ class FakeWacliConfig:
     store_error: str | None = None
     # The `to` JID that `send text` reports, instead of the `--to` value.
     send_to: str | None = None
-    # `send text` takes this many seconds.
-    send_seconds: float = 0
     # `chats list` prints a chat name this many bytes long.
     huge: int = 0
     # `messages list` also returns this many voice notes (VOICE0, VOICE1, ...).
@@ -66,7 +64,6 @@ class FakeWacliConfig:
             fail=get("FAIL") or "",
             store_error=get("STORE_ERROR"),
             send_to=get("SEND_TO"),
-            send_seconds=float(get("SEND_SECONDS") or 0),
             huge=int(get("HUGE") or 0),
             voice_notes=int(get("VOICE_NOTES") or 0),
             messages=tuple(json.loads(get("MESSAGES") or "[{}]")),
@@ -255,7 +252,6 @@ def contacts_search(call: Call) -> NoReturn:
 def send_text(call: Call) -> NoReturn:
     if call.read_only:
         reply(error="read-only mode: command would intentionally modify WhatsApp or the local store")
-    time.sleep(call.config.send_seconds)
     reply({"sent": True, "to": call.config.send_to or call.value("--to"), "id": "SENT1"})
 
 
