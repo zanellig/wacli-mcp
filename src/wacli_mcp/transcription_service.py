@@ -458,9 +458,11 @@ class SharedTranscriber:
         with open(log, "ab") as output:
             options: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": output, "stderr": subprocess.STDOUT}
             if sys.platform == "win32":
-                # Detached, and outside the job object of the session that started it, so it keeps
-                # serving other sessions when this one closes. Some job objects forbid breaking away.
-                flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                # With its own console, and outside the job object of the session that started it, so it
+                # keeps serving other sessions when this one closes. Some job objects forbid breaking away.
+                # The console has no window. Without a console (DETACHED_PROCESS), the Python that a venv's
+                # `python.exe` starts would open one.
+                flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
                 try:
                     self._started = subprocess.Popen(
                         command, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options
