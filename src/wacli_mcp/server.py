@@ -25,6 +25,7 @@ from wacli_mcp._version import __version__
 from wacli_mcp.attachments import MAX_PER_CALL, Attachments, fit_transcripts, to_json
 from wacli_mcp.confirmation import ConfirmationLedger, confirmation_key, confirmation_message
 from wacli_mcp.media import MediaLibrary
+from wacli_mcp.phone_numbers import PhoneNumberError, international_digits
 from wacli_mcp.settings import Settings
 from wacli_mcp.store_sync import StoreSync
 from wacli_mcp.transcription import Transcriber, WhisperTranscriber
@@ -61,13 +62,8 @@ Tools for the user's personal WhatsApp account, through the wacli command-line c
 _JID_RE = re.compile(r"^[0-9]{5,20}(-[0-9]{5,20})?@(s\.whatsapp\.net|g\.us|lid)$")
 # Any chat that can hold media, including channels and broadcast lists.
 _CHAT_JID_RE = re.compile(r"^[0-9A-Za-z._-]{1,64}@(s\.whatsapp\.net|g\.us|lid|newsletter|broadcast)$")
-# "+54 9 11 1234-5678": `+`, a country code, and digits with common separators. Without the `+` it could be a number
-# written for use inside a country: "(51) 91234-5678" is from Brazil, and +51 912 345 678 is someone in Peru.
-_PHONE_RE = re.compile(r"^\+[0-9(][0-9 ().-]{6,30}$")
-# "+44 (0)20 7946 0958", "+54 (011) 1234-5678": a 0 that is dialled only inside the country.
-_DOMESTIC_ZERO_RE = re.compile(r"\([ ().-]*0")
-_PHONE_FORMAT = "a phone number with `+` and its country code, without a 0 in parentheses (+15551234567)"
-_NO_GUESS = "Don't guess a country code, and don't just put `+` in front of the digits: ask the user."
+_PHONE_FORMAT = "a phone number with `+` and its country code (+15551234567)"
+_NO_GUESS = "Don't guess, add or drop digits, and don't just put `+` in front of them: ask the user."
 _MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _MAX_TEXT_CHARS = 10_000
 
@@ -122,16 +118,6 @@ def _message_list(page: MessagePage, *, current: bool) -> dict[str, Any]:
     return result
 
 
-def _phone_jid(value: str) -> str | None:
-    """The JID of a phone number, or `None` when the text isn't one or could be the number of someone else."""
-    digits = re.sub(r"[^0-9]", "", value)
-    if not _PHONE_RE.fullmatch(value) or not 8 <= len(digits) <= 15:
-        return None
-    if _DOMESTIC_ZERO_RE.search(value) or digits.startswith("0"):  # no country code starts with 0
-        return None
-    return f"{digits}@s.whatsapp.net"
-
-
 async def _ask(query: Awaitable[T]) -> T:
     """Await a wacli call. The SDK shows the agent only a ToolError's text, so a failure becomes one."""
     try:
@@ -142,13 +128,15 @@ async def _ask(query: Awaitable[T]) -> T:
 
 def _media_chat_jid(chat: str) -> str:
     chat = chat.strip()
-    jid = chat if _CHAT_JID_RE.fullmatch(chat) else _phone_jid(chat)
-    if jid is None:
+    if _CHAT_JID_RE.fullmatch(chat):
+        return chat
+    try:
+        return f"{international_digits(chat)}@s.whatsapp.net"
+    except PhoneNumberError as exc:
         raise ToolError(
             f"`chat` must be the message's `chat_jid` (15551234567@s.whatsapp.net, 120363...@g.us) or {_PHONE_FORMAT}. "
-            f"{_NO_GUESS}"
-        )
-    return jid
+            f"{exc} {_NO_GUESS}"
+        ) from exc
 
 
 def _recipient_jid(to: str) -> str:
@@ -156,13 +144,13 @@ def _recipient_jid(to: str) -> str:
     to = to.strip()
     if _JID_RE.fullmatch(to):
         return to
-    jid = _phone_jid(to)
-    if jid is not None:
-        return jid
-    raise ToolError(
-        f"`to` must be a chat JID (15551234567@s.whatsapp.net, 120363...@g.us) or {_PHONE_FORMAT}. "
-        f"Find a contact or group JID with search_contacts or list_chats. {_NO_GUESS}"
-    )
+    try:
+        return f"{international_digits(to)}@s.whatsapp.net"
+    except PhoneNumberError as exc:
+        raise ToolError(
+            f"`to` must be a chat JID (15551234567@s.whatsapp.net, 120363...@g.us) or {_PHONE_FORMAT}. {exc} "
+            f"Find a contact or group JID with search_contacts or list_chats. {_NO_GUESS}"
+        ) from exc
 
 
 def _validate_send(to: str, text: str, reply_to_message_id: str | None) -> str:
