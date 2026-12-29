@@ -16,7 +16,7 @@ from wacli_mcp import wacli
 from wacli_mcp.settings import Settings
 from wacli_mcp.wacli import Wacli
 
-from support import JID, Calls, get_media, items_of, make_server, text_of
+from support import FAKE_WACLI, JID, Calls, get_media, items_of, make_server, text_of
 
 pytestmark = pytest.mark.anyio
 
@@ -147,6 +147,21 @@ async def test_a_missing_wacli_is_named_as_the_problem(tmp_path: Path) -> None:
         text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
     assert "wacli was not found" in text and "WACLI_MCP_WACLI_PATH" in text
     assert text.endswith("Nothing was sent.")
+
+
+async def test_a_wacli_that_is_not_found_is_not_started(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Windows also looks for a program next to Python, so it can start one that isn't on the path."""
+    from wacli_mcp.server import build_server
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    settings = Settings(sync=False)
+    wacli = Wacli(settings, command=("python.exe", str(FAKE_WACLI)))
+    async with Client(build_server(settings, wacli)) as client:
+        text = text_of(await client.call_tool("send_text", {"to": JID, "text": "hi"}))
+    assert text.endswith("Nothing was sent.")
+    assert calls() == []
 
 
 async def test_a_wacli_that_cannot_start_must_be_checked(tmp_path: Path) -> None:

@@ -452,10 +452,15 @@ class Wacli:
     async def _start(self, argv: list[str]) -> Process:
         """Start wacli.
 
-        An error doesn't prove that it never ran: asyncio starts the process first and connects its pipes after.
-        Only a wacli that was already missing before the start can't have run.
+        A wacli that isn't found is not started, so it can't have sent anything. An error after that proves nothing:
+        asyncio starts the process first and connects its pipes after.
         """
-        missing = shutil.which(self.command[0]) is None
+        if shutil.which(self.command[0]) is None:
+            raise WacliError(
+                f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
+                "WACLI_MCP_WACLI_PATH to its path.",
+                nothing_sent=True,
+            )
         try:
             return await anyio.open_process(
                 argv,
@@ -464,10 +469,4 @@ class Wacli:
                 creationflags=_CREATION_FLAGS,
             )
         except OSError as exc:
-            if missing and isinstance(exc, FileNotFoundError):
-                raise WacliError(
-                    f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
-                    "WACLI_MCP_WACLI_PATH to its path.",
-                    nothing_sent=True,
-                ) from exc
             raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}") from exc

@@ -184,7 +184,7 @@ tool_timeout_sec = 600
 
 ## Sending
 
-`send_text` takes `to`, which is a chat JID (`15551234567@s.whatsapp.net`, `120363...@g.us`) or a phone number with `+` and its country code (`+54 9 11 1234-5678`). A number without `+` is refused, because it could be missing its country code and belong to someone in another country. So is a 0 in parentheses, as in `+44 (0)20`, which is only dialled inside the country. It also refuses contact names, because a name can match more than one chat; the agent looks names up with `search_contacts` or `list_chats` first. The server tells the agent to send right away when you gave the recipient and the exact text, and to show you any text it wrote itself before sending.
+`send_text` takes `to`, which is a chat JID (`15551234567@s.whatsapp.net`, `120363...@g.us`) or a phone number with `+` and its country code (`+54 9 11 1234-5678`). A number without `+` is refused, because it could be missing its country code and belong to someone in another country. So is one with an unknown country code, a length its country doesn't have, or a digit that is only dialled inside the country, such as the 0 in `+44 (0)20 7946 0958`. It also refuses contact names, because a name can match more than one chat; the agent looks names up with `search_contacts` or `list_chats` first. The server tells the agent to send right away when you gave the recipient and the exact text, and to show you any text it wrote itself before sending.
 
 For a phone number, wacli asks WhatsApp for the account's current identifier just before sending, and WhatsApp can return the same account's other identifier (a `@lid` JID). When that happens, the result says where the message went.
 
