@@ -12,10 +12,15 @@ import re
 
 from phonenumbers import (
     NumberParseException,
+    PhoneNumber,
     PhoneNumberFormat,
+    PhoneNumberType,
     ValidationResult,
     format_number,
+    is_possible_number,
+    is_possible_number_for_type_with_reason,
     is_possible_number_with_reason,
+    is_valid_number,
     parse,
 )
 
@@ -45,13 +50,12 @@ def international_digits(text: str) -> str:
         if exc.error_type == NumberParseException.INVALID_COUNTRY_CODE:
             raise PhoneNumberError("This number doesn't start with a country code in use.") from exc
         raise PhoneNumberError("This number has too few or too many digits.") from exc
-    length = is_possible_number_with_reason(number)
-    if length == ValidationResult.IS_POSSIBLE_LOCAL_ONLY:
+    if _lacks_area_code(number):
         raise PhoneNumberError(
             f"This number is not complete. After country code +{number.country_code}, it is as short as a number "
             "without its area code."
         )
-    if length != ValidationResult.IS_POSSIBLE:
+    if not is_possible_number(number):
         raise PhoneNumberError(f"This number has too few or too many digits for country code +{number.country_code}.")
     # `parse` leaves out what is dialled only inside the country, such as the 0 in "+44 (0)20 7946 0958".
     if format_number(number, PhoneNumberFormat.E164) != f"+{digits}":
@@ -59,3 +63,20 @@ def international_digits(text: str) -> str:
             f"This number has digits that are dialled only inside the country, after country code +{number.country_code}."
         )
     return digits
+
+
+def _lacks_area_code(number: PhoneNumber) -> bool:
+    """Whether a number is as short as one that works only inside its area.
+
+    The length alone can't tell when it is also right for another kind of number: "+55 91234-5678" is a Brazilian
+    mobile without its area code, and "+55 4004-1234" is a complete business number. So a length that is short for a
+    mobile or a fixed line is refused, unless the number is in use as another kind.
+
+    `is_valid_number` can't decide alone. It would refuse real numbers in ranges newer than the library.
+    """
+    local_only = ValidationResult.IS_POSSIBLE_LOCAL_ONLY
+    if is_possible_number_with_reason(number) == local_only:
+        return True
+    kinds = (PhoneNumberType.MOBILE, PhoneNumberType.FIXED_LINE)
+    short = any(is_possible_number_for_type_with_reason(number, kind) == local_only for kind in kinds)
+    return short and not is_valid_number(number)
