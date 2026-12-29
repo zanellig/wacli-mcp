@@ -339,6 +339,9 @@ async def test_default_sends_without_asking(calls: Calls) -> None:
         ("+54 (9) 11 1234-5678", "5491112345678"),
         (" +5491112345678 ", "5491112345678"),
         ("+45 12 34 56 78", "4512345678"),
+        ("+55 11 91234-5678", "5511912345678"),
+        # A business number of Brazil, which has no area code.
+        ("+55 4004-1234", "5540041234"),
         # Italy keeps its 0 in the international format.
         ("+39 06 5550 1234", "390655501234"),
         ("+39 (06) 5550 1234", "390655501234"),
@@ -392,6 +395,8 @@ async def test_names_and_bad_numbers_are_refused(calls: Calls, to: str) -> None:
         ("+1 555 0123", "without its area code"),
         ("+44 7946 0958", "without its area code"),
         ("+54 1234-5678", "without its area code"),
+        # A Brazilian mobile. Other numbers of Brazil are complete with this length.
+        ("+55 91234-5678", "without its area code"),
         # Dialled only inside Canada, and the same digits as a number of Los Angeles that isn't complete.
         ("+1 310-1234", "without its area code"),
     ],
