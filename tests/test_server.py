@@ -337,7 +337,11 @@ async def test_default_sends_without_asking(calls: Calls) -> None:
         ("+54 (9) 11 1234-5678", "5491112345678"),
         (" +5491112345678 ", "5491112345678"),
         ("+45 12 34 56 78", "4512345678"),
+        # Italy keeps its 0 in the international format.
         ("+39 06 5550 1234", "390655501234"),
+        ("+39 (06) 5550 1234", "390655501234"),
+        # Tokelau, where a number can have four digits.
+        ("+690 3101", "6903101"),
     ],
 )
 async def test_phone_numbers_become_jids(calls: Calls, to: str, number: str) -> None:
@@ -359,37 +363,39 @@ async def test_names_and_bad_numbers_are_refused(calls: Calls, to: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "to",
+    ("to", "reason"),
     [
         # Without `+`, a number can be missing its country code and be someone else's in another country.
-        "(51) 91234-5678",  # from Brazil, but +51 912 345 678 is a number in Peru
-        "(458) 555-0123",  # from Oregon, but +45 85 55 01 23 is a Danish number
-        "458 555 0123",
-        "4585550123",
+        ("(51) 91234-5678", "no `+`"),  # from Brazil, but +51 912 345 678 is a number in Peru
+        ("(458) 555-0123", "no `+`"),  # from Oregon, but +45 85 55 01 23 is a Danish number
+        ("011 1234-5678", "no `+`"),
+        ("0054 9 11 1234-5678", "no `+`"),
         # Complete, but written like the ones above.
-        "5491112345678",
-        "54 9 11 1234-5678",
-        "1 (555) 123-4567",
-        # A 0 that is dialled only inside the country. With it, these are other digits than the number's.
-        "+44 (0)20 7946 0958",
-        "+44 ( 0 )20 7946 0958",
-        "+44 (.0-) 20 7946 0958",
-        "44 (0)20 7946 0958",
-        "+54 (011) 1234-5678",
-        "+54 ( 011) 1234-5678",
-        # No country code starts with 0.
-        "011 1234-5678",
-        "0054 9 11 1234-5678",
-        "+0 11 1234 5678",
+        ("5491112345678", "no `+`"),
+        ("1 (555) 123-4567", "no `+`"),
+        # Digits that are dialled only inside the country. With them, these are other digits than the number's.
+        ("+44 (0)20 7946 0958", "only inside the country"),
+        ("+44 ( 0 )20 7946 0958", "only inside the country"),
+        ("+44 020 7946 0958", "only inside the country"),
+        ("+54 (011) 1234-5678", "only inside the country"),
+        ("+54 11 15 1234-5678", "only inside the country"),
+        ("+7 8 912 345 67 89", "only inside the country"),
+        ("+99912345678", "country code in use"),
+        ("+0 11 1234 5678", "country code in use"),
+        ("+12", "too few or too many digits"),
+        ("+1 555 123 456", "too few or too many digits"),
+        ("+1 555 123 45678", "too few or too many digits"),
+        ("+45 1234 567", "too few or too many digits"),
     ],
 )
-async def test_a_number_that_could_be_someone_elses_is_refused(calls: Calls, to: str) -> None:
+async def test_a_number_that_could_be_someone_elses_is_refused(calls: Calls, to: str, reason: str) -> None:
     async with Client(make_server()) as client:
         sent = await client.call_tool("send_text", {"to": to, "text": "hi"})
         fetched = await client.call_tool("get_media", {"chat": to, "message_ids": ["PHOTO1"]})
     assert sends(calls()) == [] and downloads(calls()) == []
     assert sent.is_error and fetched.is_error
     for refusal in (sent, fetched):
+        assert reason in text_of(refusal)
         assert "a phone number with `+` and its country code" in text_of(refusal)
         assert "ask the user" in text_of(refusal)
 
