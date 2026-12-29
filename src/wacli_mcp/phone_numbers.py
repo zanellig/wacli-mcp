@@ -10,7 +10,14 @@ from __future__ import annotations
 
 import re
 
-from phonenumbers import NumberParseException, PhoneNumberFormat, format_number, is_possible_number, parse
+from phonenumbers import (
+    NumberParseException,
+    PhoneNumberFormat,
+    ValidationResult,
+    format_number,
+    is_possible_number_with_reason,
+    parse,
+)
 
 # Digits with common separators, as in "+54 9 11 1234-5678" and "(555) 123-4567".
 _SHAPE = re.compile(r"\+?[0-9(][0-9 ().-]*")
@@ -38,7 +45,13 @@ def international_digits(text: str) -> str:
         if exc.error_type == NumberParseException.INVALID_COUNTRY_CODE:
             raise PhoneNumberError("This number doesn't start with a country code in use.") from exc
         raise PhoneNumberError("This number has too few or too many digits.") from exc
-    if not is_possible_number(number):
+    length = is_possible_number_with_reason(number)
+    if length == ValidationResult.IS_POSSIBLE_LOCAL_ONLY:
+        raise PhoneNumberError(
+            f"This number is not complete. After country code +{number.country_code}, it is as short as a number "
+            "without its area code."
+        )
+    if length != ValidationResult.IS_POSSIBLE:
         raise PhoneNumberError(f"This number has too few or too many digits for country code +{number.country_code}.")
     # `parse` leaves out what is dialled only inside the country, such as the 0 in "+44 (0)20 7946 0958".
     if format_number(number, PhoneNumberFormat.E164) != f"+{digits}":
