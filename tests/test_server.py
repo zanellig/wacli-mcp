@@ -333,6 +333,8 @@ async def test_default_sends_without_asking(calls: Calls) -> None:
     [
         ("+5491112345678", "5491112345678"),
         ("+54 9 11 1234-5678", "5491112345678"),
+        ("+54 9 2944 12-3456", "5492944123456"),
+        ("+54 11 1234-5678", "541112345678"),
         ("+(54) 9 11 1234-5678", "5491112345678"),
         ("+54 (9) 11 1234-5678", "5491112345678"),
         (" +5491112345678 ", "5491112345678"),
@@ -386,6 +388,12 @@ async def test_names_and_bad_numbers_are_refused(calls: Calls, to: str) -> None:
         ("+1 555 123 456", "too few or too many digits"),
         ("+1 555 123 45678", "too few or too many digits"),
         ("+45 1234 567", "too few or too many digits"),
+        # Without the area code, a number works only inside its area.
+        ("+1 555 0123", "without its area code"),
+        ("+44 7946 0958", "without its area code"),
+        ("+54 1234-5678", "without its area code"),
+        # Dialled only inside Canada, and the same digits as a number of Los Angeles that isn't complete.
+        ("+1 310-1234", "without its area code"),
     ],
 )
 async def test_a_number_that_could_be_someone_elses_is_refused(calls: Calls, to: str, reason: str) -> None:
