@@ -9,6 +9,13 @@
 - Tests run the server against `tests/fake_wacli.py`. A tool that calls a new wacli command needs that command in the fake too.
 - A release changes the version in every file `tests/test_distribution.py` reads, and adds its `CHANGELOG.md` section.
 
+## Merging a stack
+
+In a stack of pull requests, CI runs the `macos` job only on the top one and shows it as skipped on the others.
+
+- Merging the whole stack: the top pull request's `macos` run covers every pull request below it, as long as it ran after the last push to any of them.
+- Merging only the lower part: first run `gh workflow run ci.yml --ref <branch>` on the highest branch you are about to merge, and wait for its `macos` job to pass. Do the same for a pull request whose `macos` job was skipped and that is no longer in a stack. Re-running the old run skips the job again.
+
 ## Design
 
 Code here follows Ousterhout's _A Philosophy of Software Design_: complexity is
