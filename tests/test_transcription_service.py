@@ -121,6 +121,30 @@ def test_a_session_falls_back_to_its_own_model_when_the_service_cannot_start(tmp
     assert status["service"].startswith("not running")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows opens a window for a console")
+def test_the_service_opens_no_console_window(media_dir: Path, tmp_path: Path) -> None:
+    """A venv's `python.exe` starts another one, which gets a window of its own if the first has no console."""
+    # The parent is not the venv's Python and the child asks for a hidden window, so a failure shows none either.
+    child = "import ctypes; print(ctypes.windll.kernel32.GetConsoleWindow())"
+    parent = (
+        "import subprocess as s, sys; "
+        "hidden = s.STARTUPINFO(dwFlags=s.STARTF_USESHOWWINDOW, wShowWindow=s.SW_HIDE); "
+        f"print(s.check_output([sys.executable, '-c', {child!r}], startupinfo=hidden, text=True))"
+    )
+    client = SharedTranscriber(
+        Settings(),
+        service_command=[str(Path(sys.base_prefix) / "python.exe"), "-c", parent],
+        fallback=FakeTranscriber(),
+        start_timeout=0.1,
+    )
+    client.transcribe(audio(tmp_path, "one"))
+    log = ServiceAddress.for_folder(service_folder(media_dir)).log_file
+    deadline = time.monotonic() + 20
+    while not log.read_text() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert log.read_text().strip() == "0", "the console of a process that the service starts has a window"
+
+
 def test_only_holders_of_the_key_can_talk_to_the_service(
     sessions: list[SharedTranscriber], media_dir: Path, tmp_path: Path
 ) -> None:
@@ -175,5 +199,7 @@ def test_a_service_exiting_during_the_handshake_counts_as_not_running(
 
     monkeypatch.setattr(ServiceAddress, "connect", dropped_once)
     assert client.transcribe(audio(tmp_path, "two")).text == "shared words from two"
-    monkeypatch.setattr(ServiceAddress, "connect", lambda _address: (_ for _ in ()).throw(EOFError()))
-    assert client.status()["service"].startswith("not running")
+    # Undone here, or `sessions` couldn't reach the service to stop it.
+    with monkeypatch.context() as patched:
+        patched.setattr(ServiceAddress, "connect", lambda _address: (_ for _ in ()).throw(EOFError()))
+        assert client.status()["service"].startswith("not running")
