@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import math
 import struct
+import sys
 import wave
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 from typing import Any
 
@@ -105,16 +107,11 @@ def test_whisper_falls_back_to_cpu_only_for_gpu_failures(
                 raise RuntimeError(error)
             return iter([SimpleNamespace(text=" hola ")]), SimpleNamespace(language="es", duration=3.04)
 
-    real_import = transcription.importlib.import_module
-    fake_module = SimpleNamespace(WhisperModel=FakeModel)
-    monkeypatch.setattr(
-        transcription.importlib,
-        "import_module",
-        lambda name, *a: fake_module if name == "faster_whisper" else real_import(name, *a),
-    )
+    # The two libraries of the `transcribe` extra that see the GPU, as a computer with one would have them.
+    faster_whisper = SimpleNamespace(WhisperModel=FakeModel, __spec__=ModuleSpec("faster_whisper", None))
+    monkeypatch.setitem(sys.modules, "faster_whisper", faster_whisper)
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(get_cuda_device_count=lambda: 1))
     monkeypatch.setattr(transcription, "decode_audio", lambda _path: [0.0] * 160)
-    monkeypatch.setattr(transcription, "_cuda_device_count", lambda: 1)
-    monkeypatch.setattr(transcription, "_expose_cuda_libraries", lambda: None)
 
     transcriber = WhisperTranscriber(Settings())
     if not falls_back:

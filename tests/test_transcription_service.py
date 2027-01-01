@@ -47,8 +47,12 @@ def audio(tmp_path: Path, name: str) -> Path:
     return path
 
 
+def service_folder(media_dir: Path) -> Path:
+    return media_dir / ".transcriber"
+
+
 def events(media_dir: Path) -> list[str]:
-    log = media_dir / ".transcriber" / "events.log"
+    log = service_folder(media_dir) / "events.log"
     if not log.exists():
         return []
     return [line.split(" ", 1)[1] for line in log.read_text(encoding="utf-8").splitlines()]
@@ -117,10 +121,12 @@ def test_a_session_falls_back_to_its_own_model_when_the_service_cannot_start(tmp
     assert status["service"].startswith("not running")
 
 
-def test_only_holders_of_the_key_can_talk_to_the_service(sessions: list[SharedTranscriber], tmp_path: Path) -> None:
+def test_only_holders_of_the_key_can_talk_to_the_service(
+    sessions: list[SharedTranscriber], media_dir: Path, tmp_path: Path
+) -> None:
     client = session(sessions)
     client.transcribe(audio(tmp_path, "one"))
-    where = ServiceAddress.for_folder(client._where.folder)  # pyright: ignore[reportPrivateUsage]
+    where = ServiceAddress.for_folder(service_folder(media_dir))
     with pytest.raises((AuthenticationError, EOFError, ConnectionError)):
         Client(where.address, family=where.family, authkey=b"not the key")
 
