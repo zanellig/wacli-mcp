@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -40,6 +41,8 @@ _CONNECTION_LOST = frozenset({"disconnected", "stream_replaced", "stale"})
 # How long a send waits for a store that another wacli process holds without taking sends, and how often it tries.
 _LOCKED_SEND_SECONDS = 15
 _LOCK_RETRY_SECONDS = 1
+# What reading from wacli or waiting for it can raise when the connection to it breaks.
+_LOST_CONTACT = (OSError, anyio.BrokenResourceError, anyio.ClosedResourceError)
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
@@ -426,12 +429,7 @@ class Wacli:
         try:
             with anyio.fail_after(limit):
                 # On timeout or cancellation, leaving this block kills and reaps the process.
-                async with await anyio.open_process(
-                    argv,
-                    # The MCP server speaks JSON-RPC on stdin; wacli must never read it.
-                    stdin=subprocess.DEVNULL,
-                    creationflags=_CREATION_FLAGS,
-                ) as process:
+                async with await self._start(argv) as process:
                     assert process.stdout is not None and process.stderr is not None
                     async with anyio.create_task_group() as tg:
                         tg.start_soon(read_stdout, process, process.stdout)
@@ -439,16 +437,36 @@ class Wacli:
                     returncode = await process.wait()
         except TimeoutError as exc:
             raise WacliError(f"wacli timed out after {limit:g}s") from exc
-        except FileNotFoundError as exc:
-            raise WacliError(
-                f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
-                "WACLI_MCP_WACLI_PATH to its path.",
-                nothing_sent=True,
-            ) from exc
-        except OSError as exc:
-            raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}") from exc
+        except (*_LOST_CONTACT, ExceptionGroup) as exc:
+            # An error in one of the two readers comes out of the task group as a group.
+            if isinstance(exc, ExceptionGroup) and exc.split(_LOST_CONTACT)[1]:
+                raise
+            cause = exc.exceptions[0] if isinstance(exc, ExceptionGroup) else exc
+            raise WacliError(f"lost contact with wacli while it was running: {cause!r}") from exc
         if overflow:
             raise WacliError(
                 f"wacli printed more than {self.max_stdout_bytes} bytes; narrow the query or lower `limit`"
             )
         return returncode, bytes(stdout), bytes(stderr_tail)
+
+    async def _start(self, argv: list[str]) -> Process:
+        """Start wacli.
+
+        A wacli that isn't found is not started, so it can't have sent anything. An error after that proves nothing:
+        asyncio starts the process first and connects its pipes after.
+        """
+        if shutil.which(self.command[0]) is None:
+            raise WacliError(
+                f"wacli was not found ({self.command[0]!r}). Ask the user to install wacli, or to set "
+                "WACLI_MCP_WACLI_PATH to its path.",
+                nothing_sent=True,
+            )
+        try:
+            return await anyio.open_process(
+                argv,
+                # The MCP server speaks JSON-RPC on stdin; wacli must never read it.
+                stdin=subprocess.DEVNULL,
+                creationflags=_CREATION_FLAGS,
+            )
+        except OSError as exc:
+            raise WacliError(f"could not start wacli ({self.command[0]!r}): {exc}") from exc
