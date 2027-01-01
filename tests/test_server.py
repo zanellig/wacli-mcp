@@ -22,7 +22,7 @@ from wacli_mcp.settings import Settings
 from wacli_mcp.wacli import Wacli, WacliError
 
 from fake_wacli import NO_MATCH
-from support import JID, Calls, make_server, text_of
+from support import JID, Calls, downloads, make_server, text_of
 
 pytestmark = pytest.mark.anyio
 
@@ -328,13 +328,35 @@ async def test_default_sends_without_asking(calls: Calls) -> None:
     assert argv[argv.index("--message") + 1] == "TEST"
 
 
-@pytest.mark.parametrize("to", ["+5491112345678", "+54 9 11 1234-5678", "5491112345678", "(549) 11-1234.5678"])
-async def test_phone_numbers_become_jids(calls: Calls, to: str) -> None:
+@pytest.mark.parametrize(
+    ("to", "number"),
+    [
+        ("+5491112345678", "5491112345678"),
+        ("+54 9 11 1234-5678", "5491112345678"),
+        ("+54 9 2944 12-3456", "5492944123456"),
+        ("+54 11 1234-5678", "541112345678"),
+        ("+(54) 9 11 1234-5678", "5491112345678"),
+        ("+54 (9) 11 1234-5678", "5491112345678"),
+        (" +5491112345678 ", "5491112345678"),
+        ("+45 12 34 56 78", "4512345678"),
+        ("+55 11 91234-5678", "5511912345678"),
+        # A business number of Brazil, which has no area code.
+        ("+55 4004-1234", "5540041234"),
+        # Italy keeps its 0 in the international format.
+        ("+39 06 5550 1234", "390655501234"),
+        ("+39 (06) 5550 1234", "390655501234"),
+        # Tokelau, where a number can have four digits.
+        ("+690 3101", "6903101"),
+    ],
+)
+async def test_phone_numbers_become_jids(calls: Calls, to: str, number: str) -> None:
     async with Client(make_server()) as client:
-        result = await client.call_tool("send_text", {"to": to, "text": "hi"})
-    assert not result.is_error, text_of(result)
-    (argv,) = sends(calls())
-    assert argv[argv.index("--to") + 1] == "5491112345678@s.whatsapp.net"
+        sent = await client.call_tool("send_text", {"to": to, "text": "hi"})
+        fetched = await client.call_tool("get_media", {"chat": to, "message_ids": ["PHOTO1"]})
+    assert not sent.is_error and not fetched.is_error, (text_of(sent), text_of(fetched))
+    (send,), (download,) = sends(calls()), downloads(calls())
+    assert send[send.index("--to") + 1] == f"{number}@s.whatsapp.net"
+    assert download[download.index("--chat") + 1] == f"{number}@s.whatsapp.net"
 
 
 @pytest.mark.parametrize("to", ["Ada", "+12", "+1 555 abc 1234", "123@newsletter", "--help"])
@@ -343,6 +365,52 @@ async def test_names_and_bad_numbers_are_refused(calls: Calls, to: str) -> None:
         result = await client.call_tool("send_text", {"to": to, "text": "hi"})
     assert result.is_error
     assert sends(calls()) == []
+
+
+@pytest.mark.parametrize(
+    ("to", "reason"),
+    [
+        # Without `+`, a number can be missing its country code and be someone else's in another country.
+        ("(51) 91234-5678", "no `+`"),  # from Brazil, but +51 912 345 678 is a number in Peru
+        ("(458) 555-0123", "no `+`"),  # from Oregon, but +45 85 55 01 23 is a Danish number
+        ("011 1234-5678", "no `+`"),
+        ("0054 9 11 1234-5678", "no `+`"),
+        # Complete, but written like the ones above.
+        ("5491112345678", "no `+`"),
+        ("1 (555) 123-4567", "no `+`"),
+        # Digits that are dialled only inside the country. With them, these are other digits than the number's.
+        ("+44 (0)20 7946 0958", "only inside the country"),
+        ("+44 ( 0 )20 7946 0958", "only inside the country"),
+        ("+44 020 7946 0958", "only inside the country"),
+        ("+54 (011) 1234-5678", "only inside the country"),
+        ("+54 11 15 1234-5678", "only inside the country"),
+        ("+7 8 912 345 67 89", "only inside the country"),
+        ("+99912345678", "country code in use"),
+        ("+0 11 1234 5678", "country code in use"),
+        ("+12", "too few or too many digits"),
+        ("+1 555 123 456", "too few or too many digits"),
+        ("+1 555 123 45678", "too few or too many digits"),
+        ("+45 1234 567", "too few or too many digits"),
+        # Without the area code, a number works only inside its area.
+        ("+1 555 0123", "without its area code"),
+        ("+44 7946 0958", "without its area code"),
+        ("+54 1234-5678", "without its area code"),
+        # A Brazilian mobile. Other numbers of Brazil are complete with this length.
+        ("+55 91234-5678", "without its area code"),
+        # Dialled only inside Canada, and the same digits as a number of Los Angeles that isn't complete.
+        ("+1 310-1234", "without its area code"),
+    ],
+)
+async def test_a_number_that_could_be_someone_elses_is_refused(calls: Calls, to: str, reason: str) -> None:
+    async with Client(make_server()) as client:
+        sent = await client.call_tool("send_text", {"to": to, "text": "hi"})
+        fetched = await client.call_tool("get_media", {"chat": to, "message_ids": ["PHOTO1"]})
+    assert sends(calls()) == [] and downloads(calls()) == []
+    assert sent.is_error and fetched.is_error
+    for refusal in (sent, fetched):
+        assert reason in text_of(refusal)
+        assert "a phone number with `+` and its country code" in text_of(refusal)
+        assert "ask the user" in text_of(refusal)
 
 
 async def test_server_mode_accepts_phone_numbers(calls: Calls) -> None:

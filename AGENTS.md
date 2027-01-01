@@ -4,7 +4,7 @@
 
 - The checks CI runs are in the README's Development section. Run all of them before you push.
 - Work without the `transcribe` extra: it installs faster-whisper and CTranslate2, and the tests that need it skip. CI runs them in its own job.
-- A new wacli command gets its own method in `src/wacli_mcp/wacli.py`, the only module that knows wacli's flags and JSON field names.
+- A new wacli command gets its own method in `src/wacli_mcp/wacli.py`, the only module that knows wacli's flags and JSON field names. The fields of a message are in `src/wacli_mcp/wacli_messages.py`.
 - When wacli's text for a failure doesn't tell an agent what to do, add a line to the table in `src/wacli_mcp/wacli_errors.py`, the only module that knows wacli's error texts.
 - Tests run the server against `tests/fake_wacli.py`. A tool that calls a new wacli command needs that command in the fake too.
 - A release changes the version in every file `tests/test_distribution.py` reads, and adds its `CHANGELOG.md` section.

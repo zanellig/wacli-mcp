@@ -1,6 +1,7 @@
 """The wacli command line: what each command takes, what it prints, and how it is run.
 
-wacli's flags and JSON field names stay in this module. Callers use one method per command.
+wacli's flags and JSON field names stay in this module, except a message's fields, which `wacli_messages` reads.
+Callers use one method per command.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from anyio.abc import ByteReceiveStream, Process
 
 from wacli_mcp.settings import Settings
 from wacli_mcp.wacli_errors import WacliError, explain
+from wacli_mcp.wacli_messages import Message, message_from
 
 _STDERR_TAIL_BYTES = 4_000
 _DEFAULT_MAX_STDOUT_BYTES = 32 * 1024 * 1024
@@ -36,28 +38,6 @@ _CONNECTION_LOST = frozenset({"disconnected", "stream_replaced", "stale"})
 # How long a send waits for a store that another wacli process holds without taking sends, and how often it tries.
 _LOCKED_SEND_SECONDS = 15
 _LOCK_RETRY_SECONDS = 1
-
-
-@dataclass(frozen=True)
-class Message:
-    """One WhatsApp message. The fields with a default are empty for most messages."""
-
-    id: str
-    chat_jid: str
-    chat_name: str
-    sender_jid: str
-    sender_name: str
-    timestamp: str
-    from_me: bool
-    text: str
-    media_type: str = ""
-    media_caption: str = ""
-    filename: str = ""
-    reaction_emoji: str = ""
-    reaction_to_id: str = ""
-    forwarded: bool = False
-    edited: bool = False
-    deleted: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,32 +115,10 @@ def _objects(data: Any) -> list[dict[str, Any]]:
     return [_object(item) for item in data]
 
 
-def _message(raw: dict[str, Any]) -> Message:
-    """Keep the fields an agent needs and drop storage internals such as media paths."""
-    return Message(
-        id=raw.get("MsgID", ""),
-        chat_jid=raw.get("ChatJID", ""),
-        chat_name=raw.get("ChatName", ""),
-        sender_jid=raw.get("SenderJID", ""),
-        sender_name=raw.get("SenderName", ""),
-        timestamp=raw.get("Timestamp", ""),
-        from_me=raw.get("FromMe", False),
-        text=raw.get("DisplayText") or raw.get("Text") or "",
-        media_type=raw.get("MediaType", ""),
-        media_caption=raw.get("MediaCaption", ""),
-        filename=raw.get("Filename", ""),
-        reaction_emoji=raw.get("ReactionEmoji", ""),
-        reaction_to_id=raw.get("ReactionToID", ""),
-        forwarded=raw.get("IsForwarded", False),
-        edited=raw.get("Edited", False),
-        deleted=raw.get("Revoked", False) or raw.get("DeletedForMe", False),
-    )
-
-
 def _message_page(data: Any) -> MessagePage:
     page = _object(data)
     return MessagePage(
-        messages=[_message(raw) for raw in _objects(page.get("messages"))],
+        messages=[message_from(raw) for raw in _objects(page.get("messages"))],
         more_available=bool(_object(page.get("page") or {}).get("has_more")),
         last_sync_at=_object(page.get("source") or {}).get("last_sync_at"),
     )
@@ -325,7 +283,7 @@ class Wacli:
         args = ["messages", "context", "--chat", chat, "--id", message_id]
         args += ["--before", str(before), "--after", str(after)]
         # Unlike the other two, this command prints a bare list.
-        return MessagePage([_message(raw) for raw in _objects(await self._run(args))])
+        return MessagePage([message_from(raw) for raw in _objects(await self._run(args))])
 
     async def chat_name(self, chat_jid: str) -> str | None:
         """The chat's name, empty if it has none, or `None` when wacli can't show this chat, for any reason."""

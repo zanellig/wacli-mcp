@@ -14,6 +14,8 @@ Every release has a page with these notes on the [releases page](https://github.
 
 ### Fixed
 
+- A message's `text` is only what its sender wrote. It started with the message being replied to, and only the first line of that was marked with `>`. When you replied to a longer message, the other person's remaining lines read as your own words. The quoted message is now in `reply_to_id`, `reply_to_sender_jid` and `reply_to_text`. The message a reaction is for is in `reaction_to_text`, and the reaction's `text` is empty.
+- `send_text` and `get_media` refuse a phone number that isn't complete and international, because it could be someone else's. `(51) 91234-5678`, a number in Brazil, went to `+51 912 345 678` in Peru. A number needs `+`, a country code in use, a length that a complete number can have in that country, and none of the digits that are dialled only inside it, such as the 0 in `+44 (0)20 7946 0958`. The error says which of these is wrong. This changes behavior: write `5491112345678` as `+5491112345678`. Short numbers such as `+690 3101` in Tokelau now work.
 - A read no longer takes 45 seconds when many messages are waiting, and those messages arrive. The sync before a read was stopped after 45 seconds, and the next one had to continue from there, so a store that was weeks behind stayed behind. `search_contacts` no longer waits for messages at all.
 - `send_text` waits up to 15 seconds for a store that another wacli command has locked, instead of failing at once.
 - `list_messages` and `search_messages` return an empty `messages` list when nothing matches. They returned `null` with wacli's internal paging fields. `list_chats` and `search_contacts` return an empty list instead of `null`.
