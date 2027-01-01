@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -180,3 +185,97 @@ async def test_no_tool_returns_a_part_of_a_result(
         result = await client.call_tool(tool, arguments)
     assert result.is_error
     assert "WACLI_MCP_MAX_OUTPUT_CHARS (1001)" in text_of(result)
+
+
+READS = pytest.mark.parametrize(
+    ("tool", "arguments"), [("list_messages", {"chat": JID}), ("search_messages", {"query": "hi"})]
+)
+
+
+async def ids_in_period(tool: str, arguments: dict[str, Any], **period: str) -> list[str]:
+    async with Client(make_server()) as client:
+        result = await client.call_tool(tool, {**arguments, **period})
+    return [message["id"] for message in json.loads(text_of(result))["result"]["messages"]]
+
+
+def at_seconds(**moments: datetime) -> str:
+    return json.dumps(
+        [{"MsgID": message_id, "Timestamp": moment.isoformat()} for message_id, moment in moments.items()]
+    )
+
+
+@READS
+async def test_a_date_is_a_whole_day_where_the_user_is(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any]
+) -> None:
+    """wacli reads a bare date as midnight UTC. In Buenos Aires that is 21:00 of the day before."""
+    start, end = datetime(2026, 12, 23).astimezone(), datetime(2026, 12, 24).astimezone()
+    second = timedelta(seconds=1)
+    messages = at_seconds(NEXT_DAY=end, LAST=end - second, FIRST=start, DAY_BEFORE=start - second)
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", messages)
+    assert await ids_in_period(tool, arguments, after="2026-12-23", before="2026-12-24") == ["LAST", "FIRST"]
+
+
+@pytest.fixture
+def in_buenos_aires(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    if sys.platform == "win32":
+        # A Windows program can't choose its time zone.
+        if subprocess.check_output(["tzutil", "/g"], text=True) != "Argentina Standard Time":
+            pytest.skip("this computer is not in Buenos Aires")
+        yield
+    else:
+        monkeypatch.setenv("TZ", "America/Argentina/Buenos_Aires")
+        time.tzset()
+        yield
+        monkeypatch.undo()
+        time.tzset()
+
+
+@READS
+@pytest.mark.parametrize(
+    ("day", "next_day", "start", "end"),
+    [
+        pytest.param("2026-12-23", "2026-12-24", "2026-12-23T03:00:00Z", "2026-12-24T03:00:00Z", id="24 hours"),
+        pytest.param("2008-10-19", "2008-10-20", "2008-10-19T03:00:00Z", "2008-10-20T02:00:00Z", id="23 hours"),
+        pytest.param("2009-03-14", "2009-03-15", "2009-03-14T02:00:00Z", "2009-03-15T03:00:00Z", id="25 hours"),
+    ],
+)
+@pytest.mark.usefixtures("in_buenos_aires")
+async def test_a_day_has_the_hours_it_had_then(
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, Any],
+    day: str,
+    next_day: str,
+    start: str,
+    end: str,
+) -> None:
+    """Argentina last changed its clocks in 2009, so today's rules give the wrong hour for some earlier days."""
+    first, after_last, second = datetime.fromisoformat(start), datetime.fromisoformat(end), timedelta(seconds=1)
+    messages = at_seconds(NEXT_DAY=after_last, LAST=after_last - second, FIRST=first, DAY_BEFORE=first - second)
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", messages)
+    assert await ids_in_period(tool, arguments, after=day, before=next_day) == ["LAST", "FIRST"]
+
+
+async def test_an_exact_time_leaves_out_its_own_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    times = [datetime(2026, 12, 23, 10, 0, second, tzinfo=UTC) for second in (2, 1, 0)]
+    monkeypatch.setenv("FAKE_WACLI_MESSAGES", at_seconds(TWO=times[0], ONE=times[1], ZERO=times[2]))
+    period = {"after": times[2].isoformat(), "before": times[0].isoformat()}
+    assert await ids_in_period("list_messages", {"chat": JID}, **period) == ["ONE"]
+
+
+async def test_a_time_reaches_wacli_as_it_is(calls: Calls) -> None:
+    """wacli's own error explains a time it can't read."""
+    times = {"after": "2026-13-45", "before": "2026-12-24T10:00:00-03:00"}
+    async with Client(make_server()) as client:
+        await client.call_tool("list_messages", {"chat": JID, **times})
+    (argv,) = calls()
+    assert (argv[argv.index("--after") + 1], argv[argv.index("--before") + 1]) == tuple(times.values())
+
+
+@pytest.mark.parametrize("date", ["0001-01-01", "9999-12-31"])
+async def test_a_date_too_far_away_for_this_computer_is_no_error(date: str) -> None:
+    """Which dates the operating system can place in a time zone depends on the system."""
+    async with Client(make_server()) as client:
+        result = await client.call_tool("list_messages", {"chat": JID, "after": date})
+    assert not result.is_error, text_of(result)

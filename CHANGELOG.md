@@ -14,6 +14,7 @@ Every release has a page with these notes on the [releases page](https://github.
 
 ### Fixed
 
+- A date in `before` or `after`, such as `2026-12-24`, is the start of that day in your time zone, and `after` includes the whole day. It was midnight UTC, so in Buenos Aires the messages of one day left out its last three hours.
 - No tool returns a part of a result. One longer than `WACLI_MCP_MAX_OUTPUT_CHARS` was cut in the middle of its JSON. It is now an error that names the setting.
 - Paging back through a chat with `before` no longer skips messages. WhatsApp times are whole seconds, so when a page ended between messages of the same second, such as photos sent together, the next page left out the rest of them. `list_messages` now returns all of that second, which can be a few messages more than `limit`. When the messages are too long for one result, it returns fewer of them and says that there are more.
 - A message's `text` is only what its sender wrote. It started with the message being replied to, and only the first line of that was marked with `>`. When you replied to a longer message, the other person's remaining lines read as your own words. The quoted message is now in `reply_to_id`, `reply_to_sender_jid` and `reply_to_text`. The message a reaction is for is in `reaction_to_text`, and the reaction's `text` is empty.

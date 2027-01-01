@@ -99,7 +99,7 @@ layers = [
     "attachments : confirmation",
     "media : store_sync : transcription_service",
     "wacli : transcription",
-    "settings : phone_numbers : wacli_errors : wacli_messages : until_stdin_closes : _version",
+    "settings : phone_numbers : wacli_errors : wacli_messages : local_time : until_stdin_closes : _version",
 ]
 
 [tool.basedpyright]
