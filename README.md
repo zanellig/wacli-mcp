@@ -236,7 +236,7 @@ All settings are environment variables.
 | `WACLI_MCP_LINK_PREVIEWS` | `false` | Let wacli fetch link previews for URLs in sent messages. |
 | `WACLI_MCP_SYNC` | `true` | Keep the local copy current with `wacli sync --follow` while a session is open. With `false`, reads return what the last sync left there. |
 | `WACLI_MCP_COMMAND_TIMEOUT_SECONDS` | `60` | Upper bound for any other wacli command. wacli gets a slightly shorter `--timeout`, so a send queued behind `wacli sync --follow` can't go out after wacli-mcp has reported a timeout. |
-| `WACLI_MCP_MAX_OUTPUT_CHARS` | `60000` | Truncate longer tool results. |
+| `WACLI_MCP_MAX_OUTPUT_CHARS` | `60000` | Longest tool result, in characters. `list_messages` returns fewer messages to fit. Any other longer result is an error that names this setting. |
 | `WACLI_MCP_MEDIA_DIR` | user cache folder | Where `get_media` saves attachments and transcripts. See [Attachments and voice notes](#attachments-and-voice-notes). |
 | `WACLI_MCP_INLINE_IMAGE_MAX_BYTES` | `1000000` | Largest photo that `get_media` also returns inline. `0` turns inline photos off. |
 | `WACLI_MCP_TRANSCRIBE_MODEL` | `large-v3-turbo` | faster-whisper model name, such as `small` for slower CPUs, or a local model folder. |

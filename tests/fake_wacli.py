@@ -17,6 +17,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -218,18 +219,30 @@ def chats_show(call: Call) -> NoReturn:
     reply({"jid": jid, "name": CHAT_NAMES.get(jid, "Ada")})
 
 
+def instant(time_or_date: str) -> datetime:
+    """The moment wacli takes this for. It reads a date as midnight in UTC."""
+    moment = datetime.fromisoformat(time_or_date)
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
 def messages_page(call: Call) -> NoReturn:
     voice_notes = [
         {**MESSAGE, "MsgID": f"VOICE{n}", "Text": "[Audio]", "DisplayText": "Sent audio", "MediaType": "audio"}
         for n in range(call.config.voice_notes)
     ]
+    # Newest first, as the test lists them. `--before` and `--after` leave out their own second.
+    messages = [*({**MESSAGE, **fields} for fields in call.config.messages), *voice_notes] if call.matches else []
+    if "--before" in call.argv:
+        messages = [message for message in messages if instant(message["Timestamp"]) < instant(call.value("--before"))]
+    if "--after" in call.argv:
+        messages = [message for message in messages if instant(message["Timestamp"]) > instant(call.value("--after"))]
+    page = messages[: int(call.value("--limit"))]
+    has_more = len(page) < len(messages)
     reply(
         {
             "fts": True,
-            "messages": [*({**MESSAGE, **fields} for fields in call.config.messages), *voice_notes]
-            if call.matches
-            else None,
-            "page": {"has_more": call.matches, "next_cursor": "c1" if call.matches else None},
+            "messages": page or None,
+            "page": {"has_more": has_more, "next_cursor": "c1" if has_more else None},
             "source": {"last_sync_at": "2026-11-24T10:01:00Z", "scope": "local_archive"},
         }
     )
